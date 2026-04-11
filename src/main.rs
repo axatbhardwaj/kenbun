@@ -13,7 +13,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Style};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Gauge, Paragraph, Sparkline};
 
 use app::{AppState, Poller};
@@ -84,7 +84,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn render_cpu_gauges(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
-    let cpu_block = Block::bordered().title("CPU");
+    let title = match state.cpu_temp {
+        Some(t) => format!("CPU  {t:.0}°C"),
+        None => "CPU".to_string(),
+    };
+    let title_color = state.cpu_temp.map(temp_color).unwrap_or(Color::White);
+    let cpu_block = Block::bordered().title(Span::styled(title, Style::default().fg(title_color)));
     let inner = cpu_block.inner(area);
     frame.render_widget(cpu_block, area);
 
@@ -140,13 +145,17 @@ fn render_gpu(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
         Some(gpu) => {
             let vram_used_mb = gpu.vram_used as f64 / 1_048_576.0;
             let vram_total_mb = gpu.vram_total as f64 / 1_048_576.0;
+            let gpu_temp_color = temp_color(gpu.temperature as f32);
             let lines = vec![
                 Line::from(format!("Util: {}%", gpu.utilization)),
                 Line::from(format!(
                     "VRAM: {:.0} / {:.0} MB",
                     vram_used_mb, vram_total_mb
                 )),
-                Line::from(format!("Temp: {}°C", gpu.temperature)),
+                Line::from(Span::styled(
+                    format!("Temp: {}°C", gpu.temperature),
+                    Style::default().fg(gpu_temp_color),
+                )),
                 Line::from(format!("Power: {:.1} W", gpu.power_watts)),
             ];
             let text = Paragraph::new(lines).block(block);
@@ -196,6 +205,16 @@ fn cpu_color(usage: f32) -> Color {
     if usage > 80.0 {
         Color::Red
     } else if usage > 50.0 {
+        Color::Yellow
+    } else {
+        Color::Green
+    }
+}
+
+fn temp_color(temp: f32) -> Color {
+    if temp > 80.0 {
+        Color::Red
+    } else if temp > 60.0 {
         Color::Yellow
     } else {
         Color::Green

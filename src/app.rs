@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
-use sysinfo::{Networks, System};
+use sysinfo::{Components, Networks, System};
 
 const HISTORY_LEN: usize = 60;
 
@@ -24,6 +24,7 @@ pub struct NetState {
 #[derive(Clone)]
 pub struct AppState {
     pub cpu_usage: Vec<f32>,
+    pub cpu_temp: Option<f32>,
     pub ram_used: u64,
     pub ram_total: u64,
     pub gpu: Option<GpuState>,
@@ -36,6 +37,7 @@ impl Default for AppState {
     fn default() -> Self {
         Self {
             cpu_usage: Vec::new(),
+            cpu_temp: None,
             ram_used: 0,
             ram_total: 0,
             gpu: None,
@@ -48,6 +50,7 @@ impl Default for AppState {
 
 pub struct Poller {
     sys: System,
+    components: Components,
     networks: Networks,
     nvml: Option<Nvml>,
     cpu_history: VecDeque<u64>,
@@ -60,11 +63,13 @@ impl Poller {
         sys.refresh_cpu_all();
         sys.refresh_memory();
 
+        let components = Components::new_with_refreshed_list();
         let networks = Networks::new_with_refreshed_list();
         let nvml = Nvml::init().ok();
 
         Self {
             sys,
+            components,
             networks,
             nvml,
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
@@ -75,6 +80,7 @@ impl Poller {
     pub fn poll(&mut self) -> AppState {
         self.sys.refresh_cpu_all();
         self.sys.refresh_memory();
+        self.components.refresh(false);
         self.networks.refresh(false);
 
         let cpu_usage: Vec<f32> = self.sys.cpus().iter().map(|cpu| cpu.cpu_usage()).collect();
@@ -85,6 +91,18 @@ impl Poller {
             cpu_usage.iter().sum::<f32>() / cpu_usage.len() as f32
         };
         push_ring(&mut self.cpu_history, avg_cpu as u64);
+
+        // Find highest CPU temperature from components
+        let cpu_temp = self
+            .components
+            .list()
+            .iter()
+            .filter(|c| {
+                let label = c.label().to_lowercase();
+                label.contains("core") || label.contains("cpu") || label.contains("package")
+            })
+            .filter_map(|c| c.temperature())
+            .reduce(f32::max);
 
         let gpu = self.nvml.as_ref().and_then(|nvml| {
             let device = nvml.device_by_index(0).ok()?;
@@ -106,8 +124,6 @@ impl Poller {
             push_ring(&mut self.gpu_history, g.utilization as u64);
         }
 
-        // Sum rx/tx across all non-loopback interfaces
-        // received()/transmitted() return bytes since last refresh
         let (rx, tx) = self
             .networks
             .list()
@@ -119,6 +135,7 @@ impl Poller {
 
         AppState {
             cpu_usage,
+            cpu_temp,
             ram_used: self.sys.used_memory(),
             ram_total: self.sys.total_memory(),
             gpu,
