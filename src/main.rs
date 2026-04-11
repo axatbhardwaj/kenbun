@@ -15,7 +15,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Gauge, Paragraph, Sparkline};
+use ratatui::widgets::{Block, Gauge, Paragraph, Row, Sparkline, Table};
 
 use app::{AppState, Poller};
 use config::{Config, parse_color};
@@ -62,6 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Constraint::Length(3),
                         Constraint::Length(5),
                         Constraint::Length(4),
+                        Constraint::Length(14),
                         Constraint::Length(1),
                     ])
                     .split(frame.area());
@@ -104,12 +105,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Network
                 render_network(frame, &state, rows[4], net_rx_color, net_tx_color);
 
+                // Top processes
+                render_processes(frame, &state, rows[5]);
+
                 // Status bar
                 let status = Paragraph::new(Span::styled(
                     " Press 'q' to quit",
                     Style::default().fg(Color::DarkGray),
                 ));
-                frame.render_widget(status, rows[5]);
+                frame.render_widget(status, rows[6]);
             })?;
         }
 
@@ -285,6 +289,47 @@ fn render_network(
     ];
     let text = Paragraph::new(lines).block(Block::bordered().title(" Network "));
     frame.render_widget(text, area);
+}
+
+fn render_processes(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
+    let header = Row::new(vec!["PID", "Name", "CPU%", "Memory"])
+        .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
+
+    let rows: Vec<Row> = state
+        .top_processes
+        .iter()
+        .map(|p| {
+            let mem = format_bytes(p.mem_bytes);
+            Row::new(vec![
+                format!("{}", p.pid),
+                truncate_name(&p.name, 20),
+                format!("{:.1}%", p.cpu_pct),
+                mem,
+            ])
+        })
+        .collect();
+
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(8),
+            Constraint::Min(20),
+            Constraint::Length(8),
+            Constraint::Length(12),
+        ],
+    )
+    .header(header)
+    .block(Block::bordered().title(" Top Processes "));
+
+    frame.render_widget(table, area);
+}
+
+fn truncate_name(name: &str, max: usize) -> String {
+    if name.len() > max {
+        format!("{}...", &name[..max - 3])
+    } else {
+        name.to_string()
+    }
 }
 
 fn format_bytes(bytes: u64) -> String {

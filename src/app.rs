@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
-use sysinfo::{Components, Networks, System};
+use sysinfo::{Components, Networks, ProcessesToUpdate, System};
 
 const HISTORY_LEN: usize = 60;
 
@@ -22,6 +22,14 @@ pub struct NetState {
 }
 
 #[derive(Clone)]
+pub struct ProcessInfo {
+    pub pid: u32,
+    pub name: String,
+    pub cpu_pct: f32,
+    pub mem_bytes: u64,
+}
+
+#[derive(Clone)]
 pub struct AppState {
     pub cpu_usage: Vec<f32>,
     pub cpu_temp: Option<f32>,
@@ -31,6 +39,7 @@ pub struct AppState {
     pub net: NetState,
     pub cpu_history: VecDeque<u64>,
     pub gpu_history: VecDeque<u64>,
+    pub top_processes: Vec<ProcessInfo>,
 }
 
 impl Default for AppState {
@@ -44,6 +53,7 @@ impl Default for AppState {
             net: NetState::default(),
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             gpu_history: VecDeque::with_capacity(HISTORY_LEN),
+            top_processes: Vec::new(),
         }
     }
 }
@@ -80,6 +90,7 @@ impl Poller {
     pub fn poll(&mut self) -> AppState {
         self.sys.refresh_cpu_all();
         self.sys.refresh_memory();
+        self.sys.refresh_processes(ProcessesToUpdate::All, true);
         self.components.refresh(false);
         self.networks.refresh(false);
 
@@ -133,6 +144,22 @@ impl Poller {
                 (rx + data.received(), tx + data.transmitted())
             });
 
+        // Top 10 processes by CPU usage
+        let mut procs: Vec<ProcessInfo> = self
+            .sys
+            .processes()
+            .values()
+            .filter(|p| p.cpu_usage() > 0.0)
+            .map(|p| ProcessInfo {
+                pid: p.pid().as_u32(),
+                name: p.name().to_string_lossy().into_owned(),
+                cpu_pct: p.cpu_usage(),
+                mem_bytes: p.memory(),
+            })
+            .collect();
+        procs.sort_by(|a, b| b.cpu_pct.partial_cmp(&a.cpu_pct).unwrap_or(std::cmp::Ordering::Equal));
+        procs.truncate(10);
+
         AppState {
             cpu_usage,
             cpu_temp,
@@ -145,6 +172,7 @@ impl Poller {
             },
             cpu_history: self.cpu_history.clone(),
             gpu_history: self.gpu_history.clone(),
+            top_processes: procs,
         }
     }
 }
