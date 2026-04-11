@@ -1,6 +1,7 @@
 mod app;
 
 use std::io::stdout;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crossterm::ExecutableCommand;
@@ -14,39 +15,51 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::widgets::{Block, Gauge, Paragraph};
 
-use app::AppState;
+use app::{AppState, Poller};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     enable_raw_mode()?;
     stdout().execute(EnterAlternateScreen)?;
 
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
-    let mut state = AppState::new();
+    let shared_state = Arc::new(Mutex::new(AppState::default()));
+
+    // Spawn polling task
+    let poll_state = Arc::clone(&shared_state);
+    tokio::spawn(async move {
+        let mut poller = Poller::new();
+        let mut interval = tokio::time::interval(Duration::from_secs(1));
+        loop {
+            interval.tick().await;
+            let snapshot = poller.poll();
+            *poll_state.lock().unwrap() = snapshot;
+        }
+    });
 
     loop {
-        state.refresh();
+        {
+            let state = shared_state.lock().unwrap();
+            terminal.draw(|frame| {
+                let outer = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([Constraint::Length(3), Constraint::Min(0)])
+                    .split(frame.area());
 
-        terminal.draw(|frame| {
-            let outer = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Length(3), Constraint::Min(0)])
-                .split(frame.area());
+                let title = Paragraph::new(format!("kenbun v{}", env!("CARGO_PKG_VERSION")))
+                    .block(Block::bordered().title("kenbun"))
+                    .style(Style::default().fg(Color::Cyan));
+                frame.render_widget(title, outer[0]);
 
-            // Title bar
-            let title = Paragraph::new(format!("kenbun v{}", env!("CARGO_PKG_VERSION")))
-                .block(Block::bordered().title("kenbun"))
-                .style(Style::default().fg(Color::Cyan));
-            frame.render_widget(title, outer[0]);
+                let body = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([Constraint::Min(0), Constraint::Length(3)])
+                    .split(outer[1]);
 
-            // Body: CPU gauges + RAM gauge
-            let body = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Min(0), Constraint::Length(3)])
-                .split(outer[1]);
-
-            render_cpu_gauges(frame, &state, body[0]);
-            render_ram_gauge(frame, &state, body[1]);
-        })?;
+                render_cpu_gauges(frame, &state, body[0]);
+                render_ram_gauge(frame, &state, body[1]);
+            })?;
+        }
 
         if event::poll(Duration::from_millis(500))? {
             if let Event::Key(key) = event::read()? {
@@ -72,7 +85,6 @@ fn render_cpu_gauges(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
         return;
     }
 
-    // One row per core, each 1 line tall
     let constraints: Vec<Constraint> = state
         .cpu_usage
         .iter()
