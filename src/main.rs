@@ -49,6 +49,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let net_tx_color = parse_color(&cfg.colors.network_tx);
     let temp_warn = cfg.temp.warn;
     let temp_crit = cfg.temp.critical;
+    let cpu_tdp = cfg.power.cpu_tdp;
+    let gpu_tdp = cfg.power.gpu_tdp;
 
     loop {
         {
@@ -90,8 +92,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
                     .split(rows[1]);
 
-                render_cpu(frame, &state, top_half[0], temp_warn, temp_crit);
-                render_gpu(frame, &state, top_half[1], temp_warn, temp_crit);
+                render_cpu(frame, &state, top_half[0], temp_warn, temp_crit, cpu_tdp);
+                render_gpu(frame, &state, top_half[1], temp_warn, temp_crit, gpu_tdp);
 
                 // ── RAM | NET side by side ──
                 let mid_row = Layout::default()
@@ -146,6 +148,7 @@ fn render_cpu(
     area: Rect,
     temp_warn: f32,
     temp_crit: f32,
+    tdp: f32,
 ) {
     let avg_cpu = if state.cpu_usage.is_empty() {
         0.0
@@ -153,7 +156,6 @@ fn render_cpu(
         state.cpu_usage.iter().sum::<f32>() / state.cpu_usage.len() as f32
     };
 
-    // Title: " CPU  23.4%  52°C "
     let mut title_spans = vec![
         Span::styled(" CPU ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
         Span::styled(format!(" {avg_cpu:.1}% "), Style::default().fg(usage_color(avg_cpu))),
@@ -167,7 +169,7 @@ fn render_cpu(
     if let Some(w) = state.cpu_power {
         title_spans.push(Span::styled(
             format!(" {w:.0}W "),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(power_color(w, tdp)),
         ));
     }
 
@@ -203,6 +205,7 @@ fn render_gpu(
     area: Rect,
     temp_warn: f32,
     temp_crit: f32,
+    tdp: f32,
 ) {
     match &state.gpu {
         None => {
@@ -228,7 +231,7 @@ fn render_gpu(
                 ),
                 Span::styled(
                     format!(" {:.0}W ", gpu.power_watts),
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(power_color(gpu.power_watts, tdp)),
                 ),
             ]);
 
@@ -427,6 +430,21 @@ fn temp_color(temp: f32, warn: f32, critical: f32) -> Color {
     if temp > critical {
         Color::Red
     } else if temp > warn {
+        Color::Yellow
+    } else {
+        Color::Green
+    }
+}
+
+/// Dynamic color for power draw based on TDP percentage
+fn power_color(watts: f32, tdp: f32) -> Color {
+    if tdp <= 0.0 {
+        return Color::White;
+    }
+    let pct = (watts / tdp) * 100.0;
+    if pct > 90.0 {
+        Color::Red
+    } else if pct > 60.0 {
         Color::Yellow
     } else {
         Color::Green

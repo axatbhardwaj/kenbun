@@ -9,6 +9,11 @@ refresh_ms = 500
 warn = 60.0       # yellow above this
 critical = 80.0   # red above this
 
+[power]
+# TDP in watts — power draw colors scale to these
+cpu_tdp = 125.0   # green < 60%, yellow 60-90%, red > 90%
+gpu_tdp = 285.0
+
 [colors]
 # Available: black, red, green, yellow, blue, magenta, cyan, white,
 #            dark_gray, light_red, light_green, light_yellow,

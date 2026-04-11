@@ -8,7 +8,15 @@ use serde::Deserialize;
 pub struct Config {
     pub refresh_ms: u64,
     pub temp: TempThresholds,
+    pub power: PowerLimits,
     pub colors: ColorScheme,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct PowerLimits {
+    pub cpu_tdp: f32,
+    pub gpu_tdp: f32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -34,7 +42,17 @@ impl Default for Config {
         Self {
             refresh_ms: 500,
             temp: TempThresholds::default(),
+            power: PowerLimits::default(),
             colors: ColorScheme::default(),
+        }
+    }
+}
+
+impl Default for PowerLimits {
+    fn default() -> Self {
+        Self {
+            cpu_tdp: 125.0,
+            gpu_tdp: 285.0,
         }
     }
 }
