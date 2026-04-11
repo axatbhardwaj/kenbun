@@ -43,8 +43,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let accent = parse_color(&cfg.colors.accent);
-    let cpu_color_cfg = parse_color(&cfg.colors.cpu);
-    let gpu_color_cfg = parse_color(&cfg.colors.gpu);
+    let cpu_spark_color = parse_color(&cfg.colors.cpu);
+    let gpu_spark_color = parse_color(&cfg.colors.gpu);
     let net_rx_color = parse_color(&cfg.colors.network_rx);
     let net_tx_color = parse_color(&cfg.colors.network_tx);
     let temp_warn = cfg.temp.warn;
@@ -54,66 +54,72 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             let state = shared_state.lock().unwrap();
             terminal.draw(|frame| {
+                // Vertical layout:
+                //   [0] Header (1 line)
+                //   [1] CPU | GPU  (side by side, flexible)
+                //   [2] RAM | NET  (side by side, 3 lines)
+                //   [3] CPU spark | GPU spark (side by side, 5 lines)
+                //   [4] Processes (flexible)
+                //   [5] Footer (1 line)
                 let rows = Layout::default()
                     .direction(Direction::Vertical)
                     .constraints([
-                        Constraint::Length(3),
-                        Constraint::Min(8),
+                        Constraint::Length(1),
+                        Constraint::Min(6),
                         Constraint::Length(3),
                         Constraint::Length(5),
-                        Constraint::Length(4),
-                        Constraint::Length(14),
+                        Constraint::Min(8),
                         Constraint::Length(1),
                     ])
                     .split(frame.area());
 
-                // Title
-                let title = Paragraph::new(format!(
-                    " kenbun v{}  —  system monitor",
-                    env!("CARGO_PKG_VERSION")
-                ))
-                .block(
-                    Block::bordered().title(Span::styled(
-                        " kenbun ",
-                        Style::default().fg(accent).add_modifier(Modifier::BOLD),
-                    )),
-                )
-                .style(Style::default().fg(Color::White));
-                frame.render_widget(title, rows[0]);
+                // ── Header ──
+                let header = Line::from(vec![
+                    Span::styled(" kenbun", Style::default().fg(accent).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        format!(" v{}", env!("CARGO_PKG_VERSION")),
+                        Style::default().fg(Color::DarkGray),
+                    ),
+                    Span::styled("  —  system monitor ", Style::default().fg(Color::DarkGray)),
+                ]);
+                frame.render_widget(Paragraph::new(header), rows[0]);
 
-                // CPU | GPU side by side
-                let cpu_gpu = Layout::default()
+                // ── CPU | GPU side by side ──
+                let top_half = Layout::default()
                     .direction(Direction::Horizontal)
                     .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
                     .split(rows[1]);
 
-                render_cpu_gauges(frame, &state, cpu_gpu[0], temp_warn, temp_crit);
-                render_gpu(frame, &state, cpu_gpu[1], temp_warn, temp_crit);
+                render_cpu(frame, &state, top_half[0], temp_warn, temp_crit);
+                render_gpu(frame, &state, top_half[1], temp_warn, temp_crit);
 
-                // RAM
-                render_ram_gauge(frame, &state, rows[2]);
+                // ── RAM | NET side by side ──
+                let mid_row = Layout::default()
+                    .direction(Direction::Horizontal)
+                    .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
+                    .split(rows[2]);
 
-                // Sparklines side by side
+                render_ram(frame, &state, mid_row[0]);
+                render_net(frame, &state, mid_row[1], net_rx_color, net_tx_color);
+
+                // ── Sparklines side by side ──
                 let sparks = Layout::default()
                     .direction(Direction::Horizontal)
                     .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
                     .split(rows[3]);
 
-                render_sparkline(frame, "CPU History (60s)", &state.cpu_history, cpu_color_cfg, sparks[0]);
-                render_sparkline(frame, "GPU History (60s)", &state.gpu_history, gpu_color_cfg, sparks[1]);
+                render_sparkline(frame, "CPU (60s)", &state.cpu_history, cpu_spark_color, sparks[0]);
+                render_sparkline(frame, "GPU (60s)", &state.gpu_history, gpu_spark_color, sparks[1]);
 
-                // Network
-                render_network(frame, &state, rows[4], net_rx_color, net_tx_color);
+                // ── Processes ──
+                render_processes(frame, &state, rows[4]);
 
-                // Top processes
-                render_processes(frame, &state, rows[5]);
-
-                // Status bar
-                let status = Paragraph::new(Span::styled(
-                    " Press 'q' to quit",
-                    Style::default().fg(Color::DarkGray),
-                ));
-                frame.render_widget(status, rows[6]);
+                // ── Footer ──
+                let footer = Line::from(vec![
+                    Span::styled(" q", Style::default().fg(accent).add_modifier(Modifier::BOLD)),
+                    Span::styled(" quit  ", Style::default().fg(Color::DarkGray)),
+                ]);
+                frame.render_widget(Paragraph::new(footer), rows[5]);
             })?;
         }
 
@@ -132,7 +138,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn render_cpu_gauges(
+// ─── CPU Panel ───────────────────────────────────────────────────────────────
+
+fn render_cpu(
     frame: &mut ratatui::Frame,
     state: &AppState,
     area: Rect,
@@ -145,28 +153,27 @@ fn render_cpu_gauges(
         state.cpu_usage.iter().sum::<f32>() / state.cpu_usage.len() as f32
     };
 
-    let title_text = match state.cpu_temp {
-        Some(t) => format!(" CPU  {avg_cpu:.1}%  {t:.0}°C "),
-        None => format!(" CPU  {avg_cpu:.1}% "),
-    };
-    let title_color = state
-        .cpu_temp
-        .map(|t| temp_color(t, temp_warn, temp_crit))
-        .unwrap_or(Color::White);
+    // Title: " CPU  23.4%  52°C "
+    let mut title_spans = vec![
+        Span::styled(" CPU ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+        Span::styled(format!(" {avg_cpu:.1}% "), Style::default().fg(usage_color(avg_cpu))),
+    ];
+    if let Some(t) = state.cpu_temp {
+        title_spans.push(Span::styled(
+            format!(" {t:.0}°C "),
+            Style::default().fg(temp_color(t, temp_warn, temp_crit)),
+        ));
+    }
 
-    let cpu_block = Block::bordered().title(Span::styled(title_text, Style::default().fg(title_color)));
-    let inner = cpu_block.inner(area);
-    frame.render_widget(cpu_block, area);
+    let block = Block::bordered().title(Line::from(title_spans));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
 
     if state.cpu_usage.is_empty() {
         return;
     }
 
-    let constraints: Vec<Constraint> = state
-        .cpu_usage
-        .iter()
-        .map(|_| Constraint::Length(1))
-        .collect();
+    let constraints: Vec<Constraint> = state.cpu_usage.iter().map(|_| Constraint::Length(1)).collect();
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints(constraints)
@@ -175,40 +182,14 @@ fn render_cpu_gauges(
     for (i, (&usage, &row)) in state.cpu_usage.iter().zip(rows.iter()).enumerate() {
         let ratio = (usage as f64 / 100.0).clamp(0.0, 1.0);
         let gauge = Gauge::default()
-            .label(format!("CPU{i:>2}: {usage:5.1}%"))
+            .label(format!("{i:>2}  {usage:5.1}%"))
             .ratio(ratio)
-            .gauge_style(Style::default().fg(cpu_color(usage)));
+            .gauge_style(Style::default().fg(usage_color(usage)));
         frame.render_widget(gauge, row);
     }
 }
 
-fn render_ram_gauge(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
-    let used_gb = state.ram_used as f64 / 1_073_741_824.0;
-    let total_gb = state.ram_total as f64 / 1_073_741_824.0;
-    let ratio = if state.ram_total > 0 {
-        (state.ram_used as f64 / state.ram_total as f64).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-
-    let color = if ratio > 0.9 {
-        Color::Red
-    } else if ratio > 0.7 {
-        Color::Yellow
-    } else {
-        Color::Green
-    };
-
-    let gauge = Gauge::default()
-        .block(Block::bordered().title(" RAM "))
-        .label(format!(
-            "{used_gb:.1} / {total_gb:.1} GB ({:.0}%)",
-            ratio * 100.0
-        ))
-        .ratio(ratio)
-        .gauge_style(Style::default().fg(color));
-    frame.render_widget(gauge, area);
-}
+// ─── GPU Panel ───────────────────────────────────────────────────────────────
 
 fn render_gpu(
     frame: &mut ratatui::Frame,
@@ -219,60 +200,98 @@ fn render_gpu(
 ) {
     match &state.gpu {
         None => {
-            let block = Block::bordered().title(" GPU ");
-            let text = Paragraph::new("  No NVIDIA GPU detected").block(block);
+            let block = Block::bordered().title(
+                Span::styled(" GPU ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+            );
+            let text = Paragraph::new("  No NVIDIA GPU detected")
+                .style(Style::default().fg(Color::DarkGray))
+                .block(block);
             frame.render_widget(text, area);
         }
         Some(gpu) => {
-            let gpu_temp_color = temp_color(gpu.temperature as f32, temp_warn, temp_crit);
-            let block = Block::bordered().title(Span::styled(
-                format!(" GPU  {}°C ", gpu.temperature),
-                Style::default().fg(gpu_temp_color),
-            ));
+            // Title: " GPU  23%  45°C  85.2W "
+            let title = Line::from(vec![
+                Span::styled(" GPU ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    format!(" {}% ", gpu.utilization),
+                    Style::default().fg(usage_color(gpu.utilization as f32)),
+                ),
+                Span::styled(
+                    format!(" {}°C ", gpu.temperature),
+                    Style::default().fg(temp_color(gpu.temperature as f32, temp_warn, temp_crit)),
+                ),
+                Span::styled(
+                    format!(" {:.0}W ", gpu.power_watts),
+                    Style::default().fg(Color::DarkGray),
+                ),
+            ]);
 
+            let block = Block::bordered().title(title);
+            let inner = block.inner(area);
+            frame.render_widget(block, area);
+
+            // Gauge bars: Util + VRAM
+            let gauge_rows = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Length(1), Constraint::Length(1)])
+                .split(inner);
+
+            // Utilization gauge
+            let util_ratio = (gpu.utilization as f64 / 100.0).clamp(0.0, 1.0);
+            let util_gauge = Gauge::default()
+                .label(format!("Util  {}%", gpu.utilization))
+                .ratio(util_ratio)
+                .gauge_style(Style::default().fg(usage_color(gpu.utilization as f32)));
+            frame.render_widget(util_gauge, gauge_rows[0]);
+
+            // VRAM gauge
             let vram_used_mb = gpu.vram_used as f64 / 1_048_576.0;
             let vram_total_mb = gpu.vram_total as f64 / 1_048_576.0;
             let vram_ratio = if gpu.vram_total > 0 {
-                gpu.vram_used as f64 / gpu.vram_total as f64
+                (gpu.vram_used as f64 / gpu.vram_total as f64).clamp(0.0, 1.0)
             } else {
                 0.0
             };
-
-            let lines = vec![
-                Line::from(vec![
-                    Span::styled("  Util:  ", Style::default().fg(Color::DarkGray)),
-                    Span::styled(
-                        format!("{}%", gpu.utilization),
-                        Style::default().fg(Color::White),
-                    ),
-                ]),
-                Line::from(vec![
-                    Span::styled("  VRAM:  ", Style::default().fg(Color::DarkGray)),
-                    Span::styled(
-                        format!(
-                            "{:.0} / {:.0} MB ({:.0}%)",
-                            vram_used_mb,
-                            vram_total_mb,
-                            vram_ratio * 100.0
-                        ),
-                        Style::default().fg(Color::White),
-                    ),
-                ]),
-                Line::from(vec![
-                    Span::styled("  Power: ", Style::default().fg(Color::DarkGray)),
-                    Span::styled(
-                        format!("{:.1} W", gpu.power_watts),
-                        Style::default().fg(Color::White),
-                    ),
-                ]),
-            ];
-            let text = Paragraph::new(lines).block(block);
-            frame.render_widget(text, area);
+            let vram_gauge = Gauge::default()
+                .label(format!("VRAM  {:.0}/{:.0} MB", vram_used_mb, vram_total_mb))
+                .ratio(vram_ratio)
+                .gauge_style(Style::default().fg(usage_color((vram_ratio * 100.0) as f32)));
+            frame.render_widget(vram_gauge, gauge_rows[1]);
         }
     }
 }
 
-fn render_network(
+// ─── RAM Panel ───────────────────────────────────────────────────────────────
+
+fn render_ram(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
+    let used_gb = state.ram_used as f64 / 1_073_741_824.0;
+    let total_gb = state.ram_total as f64 / 1_073_741_824.0;
+    let ratio = if state.ram_total > 0 {
+        (state.ram_used as f64 / state.ram_total as f64).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let pct = (ratio * 100.0) as f32;
+
+    let title = Line::from(vec![
+        Span::styled(" RAM ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!(" {pct:.0}% "),
+            Style::default().fg(usage_color(pct)),
+        ),
+    ]);
+
+    let gauge = Gauge::default()
+        .block(Block::bordered().title(title))
+        .label(format!("{used_gb:.1} / {total_gb:.1} GB"))
+        .ratio(ratio)
+        .gauge_style(Style::default().fg(usage_color(pct)));
+    frame.render_widget(gauge, area);
+}
+
+// ─── Network Panel ───────────────────────────────────────────────────────────
+
+fn render_net(
     frame: &mut ratatui::Frame,
     state: &AppState,
     area: Rect,
@@ -281,70 +300,25 @@ fn render_network(
 ) {
     let rx = format_bytes(state.net.rx_bytes_sec);
     let tx = format_bytes(state.net.tx_bytes_sec);
-    let lines = vec![
-        Line::from(vec![
-            Span::styled("  RX: ", Style::default().fg(Color::DarkGray)),
-            Span::styled(format!("{rx}/s"), Style::default().fg(rx_color)),
-        ]),
-        Line::from(vec![
-            Span::styled("  TX: ", Style::default().fg(Color::DarkGray)),
-            Span::styled(format!("{tx}/s"), Style::default().fg(tx_color)),
-        ]),
-    ];
-    let text = Paragraph::new(lines).block(Block::bordered().title(" Network "));
+
+    let title = Span::styled(
+        " NET ",
+        Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+    );
+
+    let lines = vec![Line::from(vec![
+        Span::styled(" ↓ ", Style::default().fg(rx_color)),
+        Span::styled(format!("{rx}/s"), Style::default().fg(rx_color)),
+        Span::raw("  "),
+        Span::styled(" ↑ ", Style::default().fg(tx_color)),
+        Span::styled(format!("{tx}/s"), Style::default().fg(tx_color)),
+    ])];
+
+    let text = Paragraph::new(lines).block(Block::bordered().title(title));
     frame.render_widget(text, area);
 }
 
-fn render_processes(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
-    let header = Row::new(vec!["PID", "Name", "CPU%", "Memory"])
-        .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
-
-    let rows: Vec<Row> = state
-        .top_processes
-        .iter()
-        .map(|p| {
-            let mem = format_bytes(p.mem_bytes);
-            Row::new(vec![
-                format!("{}", p.pid),
-                truncate_name(&p.name, 20),
-                format!("{:.1}%", p.cpu_pct),
-                mem,
-            ])
-        })
-        .collect();
-
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Length(8),
-            Constraint::Min(20),
-            Constraint::Length(8),
-            Constraint::Length(12),
-        ],
-    )
-    .header(header)
-    .block(Block::bordered().title(" Top Processes "));
-
-    frame.render_widget(table, area);
-}
-
-fn truncate_name(name: &str, max: usize) -> String {
-    if name.len() > max {
-        format!("{}...", &name[..max - 3])
-    } else {
-        name.to_string()
-    }
-}
-
-fn format_bytes(bytes: u64) -> String {
-    if bytes >= 1_048_576 {
-        format!("{:.1} MB", bytes as f64 / 1_048_576.0)
-    } else if bytes >= 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{bytes} B")
-    }
-}
+// ─── Sparklines ──────────────────────────────────────────────────────────────
 
 fn render_sparkline(
     frame: &mut ratatui::Frame,
@@ -355,23 +329,94 @@ fn render_sparkline(
 ) {
     let data_slice: Vec<u64> = data.iter().copied().collect();
     let sparkline = Sparkline::default()
-        .block(Block::bordered().title(format!(" {title} ")))
+        .block(Block::bordered().title(Span::styled(
+            format!(" {title} "),
+            Style::default().fg(Color::DarkGray),
+        )))
         .data(&data_slice)
         .max(100)
         .style(Style::default().fg(color));
     frame.render_widget(sparkline, area);
 }
 
-fn cpu_color(usage: f32) -> Color {
-    if usage > 80.0 {
+// ─── Processes ───────────────────────────────────────────────────────────────
+
+fn render_processes(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
+    let header = Row::new(vec![
+        Span::styled("PID", Style::default().fg(Color::DarkGray)),
+        Span::styled("Process", Style::default().fg(Color::DarkGray)),
+        Span::styled("CPU%", Style::default().fg(Color::DarkGray)),
+        Span::styled("Memory", Style::default().fg(Color::DarkGray)),
+    ]);
+
+    let rows: Vec<Row> = state
+        .top_processes
+        .iter()
+        .map(|p| {
+            let cpu_style = Style::default().fg(usage_color(p.cpu_pct));
+            Row::new(vec![
+                Span::styled(format!("{}", p.pid), Style::default().fg(Color::DarkGray)),
+                Span::styled(truncate_name(&p.name, 24), Style::default().fg(Color::White)),
+                Span::styled(format!("{:.1}%", p.cpu_pct), cpu_style),
+                Span::styled(format_bytes(p.mem_bytes), Style::default().fg(Color::White)),
+            ])
+        })
+        .collect();
+
+    let title = Span::styled(
+        " Processes ",
+        Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+    );
+
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(8),
+            Constraint::Min(16),
+            Constraint::Length(8),
+            Constraint::Length(12),
+        ],
+    )
+    .header(header)
+    .block(Block::bordered().title(title));
+
+    frame.render_widget(table, area);
+}
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+fn truncate_name(name: &str, max: usize) -> String {
+    if name.len() > max {
+        format!("{}…", &name[..max - 1])
+    } else {
+        name.to_string()
+    }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1_073_741_824 {
+        format!("{:.1} GB", bytes as f64 / 1_073_741_824.0)
+    } else if bytes >= 1_048_576 {
+        format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// Unified color for any usage percentage (CPU, GPU, RAM, VRAM)
+fn usage_color(pct: f32) -> Color {
+    if pct > 80.0 {
         Color::Red
-    } else if usage > 50.0 {
+    } else if pct > 50.0 {
         Color::Yellow
     } else {
         Color::Green
     }
 }
 
+/// Unified color for temperatures
 fn temp_color(temp: f32, warn: f32, critical: f32) -> Color {
     if temp > critical {
         Color::Red
