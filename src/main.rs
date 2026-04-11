@@ -12,7 +12,7 @@ use crossterm::terminal::{
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Gauge, Paragraph, Sparkline};
 
@@ -41,30 +41,83 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             let state = shared_state.lock().unwrap();
             terminal.draw(|frame| {
-                let outer = Layout::default()
+                // Main vertical layout:
+                //   [0] Title bar (3)
+                //   [1] CPU + GPU side by side (flexible)
+                //   [2] RAM gauge (3)
+                //   [3] Sparklines side by side (5)
+                //   [4] Network (4)
+                //   [5] Status bar (1)
+                let rows = Layout::default()
                     .direction(Direction::Vertical)
                     .constraints([
                         Constraint::Length(3),
-                        Constraint::Min(0),
+                        Constraint::Min(8),
                         Constraint::Length(3),
-                        Constraint::Length(6),
+                        Constraint::Length(5),
                         Constraint::Length(4),
-                        Constraint::Length(5),
-                        Constraint::Length(5),
+                        Constraint::Length(1),
                     ])
                     .split(frame.area());
 
-                let title = Paragraph::new(format!("kenbun v{}", env!("CARGO_PKG_VERSION")))
-                    .block(Block::bordered().title("kenbun"))
-                    .style(Style::default().fg(Color::Cyan));
-                frame.render_widget(title, outer[0]);
+                // Title
+                let title = Paragraph::new(format!(
+                    " kenbun v{}  —  system monitor",
+                    env!("CARGO_PKG_VERSION")
+                ))
+                .block(
+                    Block::bordered().title(Span::styled(
+                        " kenbun ",
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD),
+                    )),
+                )
+                .style(Style::default().fg(Color::White));
+                frame.render_widget(title, rows[0]);
 
-                render_cpu_gauges(frame, &state, outer[1]);
-                render_ram_gauge(frame, &state, outer[2]);
-                render_gpu(frame, &state, outer[3]);
-                render_network(frame, &state, outer[4]);
-                render_sparkline(frame, "CPU History (60s)", &state.cpu_history, Color::Cyan, outer[5]);
-                render_sparkline(frame, "GPU History (60s)", &state.gpu_history, Color::Magenta, outer[6]);
+                // CPU | GPU side by side
+                let cpu_gpu = Layout::default()
+                    .direction(Direction::Horizontal)
+                    .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+                    .split(rows[1]);
+
+                render_cpu_gauges(frame, &state, cpu_gpu[0]);
+                render_gpu(frame, &state, cpu_gpu[1]);
+
+                // RAM
+                render_ram_gauge(frame, &state, rows[2]);
+
+                // Sparklines side by side
+                let sparks = Layout::default()
+                    .direction(Direction::Horizontal)
+                    .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+                    .split(rows[3]);
+
+                render_sparkline(
+                    frame,
+                    "CPU History (60s)",
+                    &state.cpu_history,
+                    Color::Cyan,
+                    sparks[0],
+                );
+                render_sparkline(
+                    frame,
+                    "GPU History (60s)",
+                    &state.gpu_history,
+                    Color::Magenta,
+                    sparks[1],
+                );
+
+                // Network
+                render_network(frame, &state, rows[4]);
+
+                // Status bar
+                let status = Paragraph::new(Span::styled(
+                    " Press 'q' to quit",
+                    Style::default().fg(Color::DarkGray),
+                ));
+                frame.render_widget(status, rows[5]);
             })?;
         }
 
@@ -84,12 +137,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn render_cpu_gauges(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
-    let title = match state.cpu_temp {
-        Some(t) => format!("CPU  {t:.0}°C"),
-        None => "CPU".to_string(),
-    };
-    let title_color = state.cpu_temp.map(temp_color).unwrap_or(Color::White);
-    let cpu_block = Block::bordered().title(Span::styled(title, Style::default().fg(title_color)));
+    let cpu_block = Block::bordered().title(Span::styled(
+        match state.cpu_temp {
+            Some(t) => format!(" CPU  {t:.0}°C "),
+            None => " CPU ".to_string(),
+        },
+        Style::default().fg(
+            state
+                .cpu_temp
+                .map(temp_color)
+                .unwrap_or(Color::White),
+        ),
+    ));
     let inner = cpu_block.inner(area);
     frame.render_widget(cpu_block, area);
 
@@ -110,7 +169,7 @@ fn render_cpu_gauges(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
     for (i, (&usage, &row)) in state.cpu_usage.iter().zip(rows.iter()).enumerate() {
         let ratio = (usage as f64 / 100.0).clamp(0.0, 1.0);
         let gauge = Gauge::default()
-            .label(format!("CPU{i}: {usage:5.1}%"))
+            .label(format!("CPU{i:>2}: {usage:5.1}%"))
             .ratio(ratio)
             .gauge_style(Style::default().fg(cpu_color(usage)));
         frame.render_widget(gauge, row);
@@ -126,37 +185,66 @@ fn render_ram_gauge(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
         0.0
     };
 
+    let color = if ratio > 0.9 {
+        Color::Red
+    } else if ratio > 0.7 {
+        Color::Yellow
+    } else {
+        Color::Green
+    };
+
     let gauge = Gauge::default()
-        .block(Block::bordered().title("RAM"))
-        .label(format!("{used_gb:.1} / {total_gb:.1} GB"))
+        .block(Block::bordered().title(" RAM "))
+        .label(format!("{used_gb:.1} / {total_gb:.1} GB ({:.0}%)", ratio * 100.0))
         .ratio(ratio)
-        .gauge_style(Style::default().fg(Color::Green));
+        .gauge_style(Style::default().fg(color));
     frame.render_widget(gauge, area);
 }
 
 fn render_gpu(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
-    let block = Block::bordered().title("GPU");
-
     match &state.gpu {
         None => {
-            let text = Paragraph::new("No NVIDIA GPU detected").block(block);
+            let block = Block::bordered().title(" GPU ");
+            let text = Paragraph::new("  No NVIDIA GPU detected").block(block);
             frame.render_widget(text, area);
         }
         Some(gpu) => {
+            let gpu_temp_color = temp_color(gpu.temperature as f32);
+            let block = Block::bordered().title(Span::styled(
+                format!(" GPU  {}°C ", gpu.temperature),
+                Style::default().fg(gpu_temp_color),
+            ));
+
             let vram_used_mb = gpu.vram_used as f64 / 1_048_576.0;
             let vram_total_mb = gpu.vram_total as f64 / 1_048_576.0;
-            let gpu_temp_color = temp_color(gpu.temperature as f32);
+            let vram_ratio = if gpu.vram_total > 0 {
+                gpu.vram_used as f64 / gpu.vram_total as f64
+            } else {
+                0.0
+            };
+
             let lines = vec![
-                Line::from(format!("Util: {}%", gpu.utilization)),
-                Line::from(format!(
-                    "VRAM: {:.0} / {:.0} MB",
-                    vram_used_mb, vram_total_mb
-                )),
-                Line::from(Span::styled(
-                    format!("Temp: {}°C", gpu.temperature),
-                    Style::default().fg(gpu_temp_color),
-                )),
-                Line::from(format!("Power: {:.1} W", gpu.power_watts)),
+                Line::from(vec![
+                    Span::styled("  Util:  ", Style::default().fg(Color::DarkGray)),
+                    Span::styled(
+                        format!("{}%", gpu.utilization),
+                        Style::default().fg(Color::White),
+                    ),
+                ]),
+                Line::from(vec![
+                    Span::styled("  VRAM:  ", Style::default().fg(Color::DarkGray)),
+                    Span::styled(
+                        format!("{:.0} / {:.0} MB ({:.0}%)", vram_used_mb, vram_total_mb, vram_ratio * 100.0),
+                        Style::default().fg(Color::White),
+                    ),
+                ]),
+                Line::from(vec![
+                    Span::styled("  Power: ", Style::default().fg(Color::DarkGray)),
+                    Span::styled(
+                        format!("{:.1} W", gpu.power_watts),
+                        Style::default().fg(Color::White),
+                    ),
+                ]),
             ];
             let text = Paragraph::new(lines).block(block);
             frame.render_widget(text, area);
@@ -168,10 +256,16 @@ fn render_network(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
     let rx = format_bytes(state.net.rx_bytes_sec);
     let tx = format_bytes(state.net.tx_bytes_sec);
     let lines = vec![
-        Line::from(format!("RX: {rx}/s")),
-        Line::from(format!("TX: {tx}/s")),
+        Line::from(vec![
+            Span::styled("  RX: ", Style::default().fg(Color::DarkGray)),
+            Span::styled(format!("{rx}/s"), Style::default().fg(Color::Green)),
+        ]),
+        Line::from(vec![
+            Span::styled("  TX: ", Style::default().fg(Color::DarkGray)),
+            Span::styled(format!("{tx}/s"), Style::default().fg(Color::Blue)),
+        ]),
     ];
-    let text = Paragraph::new(lines).block(Block::bordered().title("Network"));
+    let text = Paragraph::new(lines).block(Block::bordered().title(" Network "));
     frame.render_widget(text, area);
 }
 
@@ -194,7 +288,7 @@ fn render_sparkline(
 ) {
     let data_slice: Vec<u64> = data.iter().copied().collect();
     let sparkline = Sparkline::default()
-        .block(Block::bordered().title(title))
+        .block(Block::bordered().title(format!(" {title} ")))
         .data(&data_slice)
         .max(100)
         .style(Style::default().fg(color));
