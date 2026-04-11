@@ -15,8 +15,8 @@ pub struct Config {
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct PowerLimits {
-    pub cpu_tdp: f32,
-    pub gpu_tdp: f32,
+    pub cpu_tdp: Option<f32>,
+    pub gpu_tdp: Option<f32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -51,8 +51,8 @@ impl Default for Config {
 impl Default for PowerLimits {
     fn default() -> Self {
         Self {
-            cpu_tdp: 125.0,
-            gpu_tdp: 285.0,
+            cpu_tdp: None,
+            gpu_tdp: None,
         }
     }
 }

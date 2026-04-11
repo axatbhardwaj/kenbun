@@ -7,6 +7,7 @@ use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 use sysinfo::{Components, Networks, ProcessesToUpdate, System};
 
 const RAPL_ENERGY_PATH: &str = "/sys/class/powercap/intel-rapl:0/energy_uj";
+const RAPL_PL1_PATH: &str = "/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw";
 
 const HISTORY_LEN: usize = 60;
 
@@ -33,6 +34,13 @@ pub struct ProcessInfo {
     pub mem_bytes: u64,
 }
 
+/// Auto-detected or user-overridden power limits
+#[derive(Clone)]
+pub struct PowerLimits {
+    pub cpu_tdp: Option<f32>,
+    pub gpu_tdp: Option<f32>,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub cpu_usage: Vec<f32>,
@@ -45,6 +53,7 @@ pub struct AppState {
     pub cpu_history: VecDeque<u64>,
     pub gpu_history: VecDeque<u64>,
     pub top_processes: Vec<ProcessInfo>,
+    pub power_limits: PowerLimits,
 }
 
 impl Default for AppState {
@@ -60,6 +69,10 @@ impl Default for AppState {
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             gpu_history: VecDeque::with_capacity(HISTORY_LEN),
             top_processes: Vec::new(),
+            power_limits: PowerLimits {
+                cpu_tdp: None,
+                gpu_tdp: None,
+            },
         }
     }
 }
@@ -73,10 +86,11 @@ pub struct Poller {
     gpu_history: VecDeque<u64>,
     prev_energy_uj: Option<u64>,
     prev_energy_time: Instant,
+    power_limits: PowerLimits,
 }
 
 impl Poller {
-    pub fn new() -> Self {
+    pub fn new(cpu_tdp_override: Option<f32>, gpu_tdp_override: Option<f32>) -> Self {
         let mut sys = System::new_all();
         sys.refresh_cpu_all();
         sys.refresh_memory();
@@ -85,6 +99,19 @@ impl Poller {
         let networks = Networks::new_with_refreshed_list();
         let nvml = Nvml::init().ok();
         let prev_energy_uj = read_rapl_energy();
+
+        // Auto-detect CPU TDP from RAPL PL1 (world-readable)
+        let cpu_tdp = cpu_tdp_override.or_else(|| {
+            let uw: u64 = fs::read_to_string(RAPL_PL1_PATH).ok()?.trim().parse().ok()?;
+            Some(uw as f32 / 1_000_000.0)
+        });
+
+        // Auto-detect GPU TDP from NVML power management limit
+        let gpu_tdp = gpu_tdp_override.or_else(|| {
+            let device = nvml.as_ref()?.device_by_index(0).ok()?;
+            let limit_mw = device.power_management_limit().ok()?;
+            Some(limit_mw as f32 / 1000.0)
+        });
 
         Self {
             sys,
@@ -95,6 +122,7 @@ impl Poller {
             gpu_history: VecDeque::with_capacity(HISTORY_LEN),
             prev_energy_uj,
             prev_energy_time: Instant::now(),
+            power_limits: PowerLimits { cpu_tdp, gpu_tdp },
         }
     }
 
@@ -114,7 +142,7 @@ impl Poller {
         };
         push_ring(&mut self.cpu_history, avg_cpu as u64);
 
-        // CPU power via RAPL
+        // CPU power via RAPL (requires read access to energy_uj)
         let cpu_power = read_rapl_energy().and_then(|energy_now| {
             let prev = self.prev_energy_uj?;
             let elapsed = self.prev_energy_time.elapsed().as_secs_f32();
@@ -127,7 +155,6 @@ impl Poller {
             }
         });
 
-        // Find highest CPU temperature from components
         let cpu_temp = self
             .components
             .list()
@@ -168,7 +195,6 @@ impl Poller {
                 (rx + data.received(), tx + data.transmitted())
             });
 
-        // Top 10 processes by CPU usage
         let mut procs: Vec<ProcessInfo> = self
             .sys
             .processes()
@@ -181,7 +207,11 @@ impl Poller {
                 mem_bytes: p.memory(),
             })
             .collect();
-        procs.sort_by(|a, b| b.cpu_pct.partial_cmp(&a.cpu_pct).unwrap_or(std::cmp::Ordering::Equal));
+        procs.sort_by(|a, b| {
+            b.cpu_pct
+                .partial_cmp(&a.cpu_pct)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         procs.truncate(10);
 
         AppState {
@@ -198,6 +228,7 @@ impl Poller {
             cpu_history: self.cpu_history.clone(),
             gpu_history: self.gpu_history.clone(),
             top_processes: procs,
+            power_limits: self.power_limits.clone(),
         }
     }
 }

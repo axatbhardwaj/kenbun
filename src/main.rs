@@ -32,8 +32,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let poll_state = Arc::clone(&shared_state);
     let poll_interval = cfg.refresh_ms.max(100);
+    let cpu_tdp_override = cfg.power.cpu_tdp;
+    let gpu_tdp_override = cfg.power.gpu_tdp;
     tokio::spawn(async move {
-        let mut poller = Poller::new();
+        let mut poller = Poller::new(cpu_tdp_override, gpu_tdp_override);
         let mut interval = tokio::time::interval(Duration::from_millis(poll_interval));
         loop {
             interval.tick().await;
@@ -49,8 +51,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let net_tx_color = parse_color(&cfg.colors.network_tx);
     let temp_warn = cfg.temp.warn;
     let temp_crit = cfg.temp.critical;
-    let cpu_tdp = cfg.power.cpu_tdp;
-    let gpu_tdp = cfg.power.gpu_tdp;
 
     loop {
         {
@@ -92,8 +92,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
                     .split(rows[1]);
 
-                render_cpu(frame, &state, top_half[0], temp_warn, temp_crit, cpu_tdp);
-                render_gpu(frame, &state, top_half[1], temp_warn, temp_crit, gpu_tdp);
+                render_cpu(frame, &state, top_half[0], temp_warn, temp_crit, state.power_limits.cpu_tdp);
+                render_gpu(frame, &state, top_half[1], temp_warn, temp_crit, state.power_limits.gpu_tdp);
 
                 // ── RAM | NET side by side ──
                 let mid_row = Layout::default()
@@ -148,7 +148,7 @@ fn render_cpu(
     area: Rect,
     temp_warn: f32,
     temp_crit: f32,
-    tdp: f32,
+    tdp: Option<f32>,
 ) {
     let avg_cpu = if state.cpu_usage.is_empty() {
         0.0
@@ -167,10 +167,8 @@ fn render_cpu(
         ));
     }
     if let Some(w) = state.cpu_power {
-        title_spans.push(Span::styled(
-            format!(" {w:.0}W "),
-            Style::default().fg(power_color(w, tdp)),
-        ));
+        let color = tdp.map(|t| power_color(w, t)).unwrap_or(Color::White);
+        title_spans.push(Span::styled(format!(" {w:.0}W "), Style::default().fg(color)));
     }
 
     let block = Block::bordered().title(Line::from(title_spans));
@@ -205,7 +203,7 @@ fn render_gpu(
     area: Rect,
     temp_warn: f32,
     temp_crit: f32,
-    tdp: f32,
+    tdp: Option<f32>,
 ) {
     match &state.gpu {
         None => {
@@ -231,7 +229,7 @@ fn render_gpu(
                 ),
                 Span::styled(
                     format!(" {:.0}W ", gpu.power_watts),
-                    Style::default().fg(power_color(gpu.power_watts, tdp)),
+                    Style::default().fg(tdp.map(|t| power_color(gpu.power_watts, t)).unwrap_or(Color::White)),
                 ),
             ]);
 
