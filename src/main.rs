@@ -48,6 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Constraint::Min(0),
                         Constraint::Length(3),
                         Constraint::Length(6),
+                        Constraint::Length(4),
                         Constraint::Length(5),
                         Constraint::Length(5),
                     ])
@@ -61,8 +62,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 render_cpu_gauges(frame, &state, outer[1]);
                 render_ram_gauge(frame, &state, outer[2]);
                 render_gpu(frame, &state, outer[3]);
-                render_sparkline(frame, "CPU History (60s)", &state.cpu_history, Color::Cyan, outer[4]);
-                render_sparkline(frame, "GPU History (60s)", &state.gpu_history, Color::Magenta, outer[5]);
+                render_network(frame, &state, outer[4]);
+                render_sparkline(frame, "CPU History (60s)", &state.cpu_history, Color::Cyan, outer[5]);
+                render_sparkline(frame, "GPU History (60s)", &state.gpu_history, Color::Magenta, outer[6]);
             })?;
         }
 
@@ -150,6 +152,27 @@ fn render_gpu(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
             let text = Paragraph::new(lines).block(block);
             frame.render_widget(text, area);
         }
+    }
+}
+
+fn render_network(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
+    let rx = format_bytes(state.net.rx_bytes_sec);
+    let tx = format_bytes(state.net.tx_bytes_sec);
+    let lines = vec![
+        Line::from(format!("RX: {rx}/s")),
+        Line::from(format!("TX: {tx}/s")),
+    ];
+    let text = Paragraph::new(lines).block(Block::bordered().title("Network"));
+    frame.render_widget(text, area);
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1_048_576 {
+        format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
     }
 }
 

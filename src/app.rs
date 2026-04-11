@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
-use sysinfo::System;
+use sysinfo::{Networks, System};
 
 const HISTORY_LEN: usize = 60;
 
@@ -15,12 +15,19 @@ pub struct GpuState {
     pub power_watts: f32,
 }
 
+#[derive(Clone, Default)]
+pub struct NetState {
+    pub rx_bytes_sec: u64,
+    pub tx_bytes_sec: u64,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub cpu_usage: Vec<f32>,
     pub ram_used: u64,
     pub ram_total: u64,
     pub gpu: Option<GpuState>,
+    pub net: NetState,
     pub cpu_history: VecDeque<u64>,
     pub gpu_history: VecDeque<u64>,
 }
@@ -32,6 +39,7 @@ impl Default for AppState {
             ram_used: 0,
             ram_total: 0,
             gpu: None,
+            net: NetState::default(),
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             gpu_history: VecDeque::with_capacity(HISTORY_LEN),
         }
@@ -40,6 +48,7 @@ impl Default for AppState {
 
 pub struct Poller {
     sys: System,
+    networks: Networks,
     nvml: Option<Nvml>,
     cpu_history: VecDeque<u64>,
     gpu_history: VecDeque<u64>,
@@ -51,10 +60,12 @@ impl Poller {
         sys.refresh_cpu_all();
         sys.refresh_memory();
 
+        let networks = Networks::new_with_refreshed_list();
         let nvml = Nvml::init().ok();
 
         Self {
             sys,
+            networks,
             nvml,
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             gpu_history: VecDeque::with_capacity(HISTORY_LEN),
@@ -64,10 +75,10 @@ impl Poller {
     pub fn poll(&mut self) -> AppState {
         self.sys.refresh_cpu_all();
         self.sys.refresh_memory();
+        self.networks.refresh(false);
 
         let cpu_usage: Vec<f32> = self.sys.cpus().iter().map(|cpu| cpu.cpu_usage()).collect();
 
-        // Average CPU usage across all cores for the sparkline
         let avg_cpu = if cpu_usage.is_empty() {
             0.0
         } else {
@@ -95,11 +106,26 @@ impl Poller {
             push_ring(&mut self.gpu_history, g.utilization as u64);
         }
 
+        // Sum rx/tx across all non-loopback interfaces
+        // received()/transmitted() return bytes since last refresh
+        let (rx, tx) = self
+            .networks
+            .list()
+            .iter()
+            .filter(|(name, _)| *name != "lo")
+            .fold((0u64, 0u64), |(rx, tx), (_, data)| {
+                (rx + data.received(), tx + data.transmitted())
+            });
+
         AppState {
             cpu_usage,
             ram_used: self.sys.used_memory(),
             ram_total: self.sys.total_memory(),
             gpu,
+            net: NetState {
+                rx_bytes_sec: rx,
+                tx_bytes_sec: tx,
+            },
             cpu_history: self.cpu_history.clone(),
             gpu_history: self.gpu_history.clone(),
         }
