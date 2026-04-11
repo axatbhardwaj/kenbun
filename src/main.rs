@@ -14,7 +14,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Gauge, Paragraph};
+use ratatui::widgets::{Block, Gauge, Paragraph, Sparkline};
 
 use app::{AppState, Poller};
 
@@ -48,6 +48,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Constraint::Min(0),
                         Constraint::Length(3),
                         Constraint::Length(6),
+                        Constraint::Length(5),
+                        Constraint::Length(5),
                     ])
                     .split(frame.area());
 
@@ -59,6 +61,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 render_cpu_gauges(frame, &state, outer[1]);
                 render_ram_gauge(frame, &state, outer[2]);
                 render_gpu(frame, &state, outer[3]);
+                render_sparkline(frame, "CPU History (60s)", &state.cpu_history, Color::Cyan, outer[4]);
+                render_sparkline(frame, "GPU History (60s)", &state.gpu_history, Color::Magenta, outer[5]);
             })?;
         }
 
@@ -147,6 +151,22 @@ fn render_gpu(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
             frame.render_widget(text, area);
         }
     }
+}
+
+fn render_sparkline(
+    frame: &mut ratatui::Frame,
+    title: &str,
+    data: &std::collections::VecDeque<u64>,
+    color: Color,
+    area: Rect,
+) {
+    let data_slice: Vec<u64> = data.iter().copied().collect();
+    let sparkline = Sparkline::default()
+        .block(Block::bordered().title(title))
+        .data(&data_slice)
+        .max(100)
+        .style(Style::default().fg(color));
+    frame.render_widget(sparkline, area);
 }
 
 fn cpu_color(usage: f32) -> Color {
