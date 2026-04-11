@@ -1,3 +1,5 @@
+mod app;
+
 use std::io::stdout;
 
 use crossterm::ExecutableCommand;
@@ -9,26 +11,30 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Alignment;
 use ratatui::widgets::{Block, Paragraph};
 
+use app::AppState;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Setup
     enable_raw_mode()?;
     stdout().execute(EnterAlternateScreen)?;
 
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
+    let state = AppState::new();
 
-    // Draw one frame
     terminal.draw(|frame| {
         let block = Block::bordered().title("kenbun");
-        let paragraph = Paragraph::new(format!("kenbun v{}", env!("CARGO_PKG_VERSION")))
+        let text = format!(
+            "kenbun v{}\n\n{}",
+            env!("CARGO_PKG_VERSION"),
+            state.summary()
+        );
+        let paragraph = Paragraph::new(text)
             .block(block)
             .alignment(Alignment::Center);
         frame.render_widget(paragraph, frame.area());
     })?;
 
-    // Hold the screen for 2 seconds
     std::thread::sleep(std::time::Duration::from_secs(2));
 
-    // Teardown
     disable_raw_mode()?;
     stdout().execute(LeaveAlternateScreen)?;
 
