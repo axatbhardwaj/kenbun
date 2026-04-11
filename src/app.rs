@@ -1,30 +1,35 @@
-const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+use sysinfo::System;
 
 pub struct AppState {
-    pub cpu_usage: f32,
+    pub cpu_usage: Vec<f32>,
+    pub cpu_global: f32,
     pub ram_used: u64,
     pub ram_total: u64,
-    pub gpu_usage: f32,
-    pub gpu_temp: f32,
+    sys: System,
 }
 
 impl AppState {
     pub fn new() -> Self {
+        let mut sys = System::new_all();
+        sys.refresh_cpu_all();
+        sys.refresh_memory();
+
         AppState {
-            cpu_usage: 42.0,
-            ram_used: (12.0 * GIB) as u64,
-            ram_total: (64.0 * GIB) as u64,
-            gpu_usage: 45.0,
-            gpu_temp: 50.0,
+            cpu_usage: Vec::new(),
+            cpu_global: 0.0,
+            ram_used: sys.used_memory(),
+            ram_total: sys.total_memory(),
+            sys,
         }
     }
 
-    pub fn summary(&self) -> String {
-        let total_ram_gb = self.ram_total as f64 / (GIB);
-        let ram_gb = self.ram_used as f64 / (GIB);
-        format!(
-            "CPU USAGE: {:.1}% | RAM USED : {:.1}/{:.1} GB | GPU USAGE : {:.1} @ {:.1}°C",
-            self.cpu_usage, ram_gb, total_ram_gb, self.gpu_usage, self.gpu_temp
-        )
+    pub fn refresh(&mut self) {
+        self.sys.refresh_cpu_all();
+        self.sys.refresh_memory();
+
+        self.cpu_usage = self.sys.cpus().iter().map(|cpu| cpu.cpu_usage()).collect();
+        self.cpu_global = self.sys.global_cpu_usage();
+        self.ram_used = self.sys.used_memory();
+        self.ram_total = self.sys.total_memory();
     }
 }
