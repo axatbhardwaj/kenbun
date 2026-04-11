@@ -1,4 +1,5 @@
 mod app;
+mod config;
 
 use std::io::stdout;
 use std::sync::{Arc, Mutex};
@@ -17,9 +18,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Gauge, Paragraph, Sparkline};
 
 use app::{AppState, Poller};
+use config::{Config, parse_color};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = Config::load();
+
     enable_raw_mode()?;
     stdout().execute(EnterAlternateScreen)?;
 
@@ -27,9 +31,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shared_state = Arc::new(Mutex::new(AppState::default()));
 
     let poll_state = Arc::clone(&shared_state);
+    let poll_interval = cfg.refresh_ms.max(100);
     tokio::spawn(async move {
         let mut poller = Poller::new();
-        let mut interval = tokio::time::interval(Duration::from_secs(1));
+        let mut interval = tokio::time::interval(Duration::from_millis(poll_interval));
         loop {
             interval.tick().await;
             let snapshot = poller.poll();
@@ -37,17 +42,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    let accent = parse_color(&cfg.colors.accent);
+    let cpu_color_cfg = parse_color(&cfg.colors.cpu);
+    let gpu_color_cfg = parse_color(&cfg.colors.gpu);
+    let net_rx_color = parse_color(&cfg.colors.network_rx);
+    let net_tx_color = parse_color(&cfg.colors.network_tx);
+    let temp_warn = cfg.temp.warn;
+    let temp_crit = cfg.temp.critical;
+
     loop {
         {
             let state = shared_state.lock().unwrap();
             terminal.draw(|frame| {
-                // Main vertical layout:
-                //   [0] Title bar (3)
-                //   [1] CPU + GPU side by side (flexible)
-                //   [2] RAM gauge (3)
-                //   [3] Sparklines side by side (5)
-                //   [4] Network (4)
-                //   [5] Status bar (1)
                 let rows = Layout::default()
                     .direction(Direction::Vertical)
                     .constraints([
@@ -68,9 +74,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .block(
                     Block::bordered().title(Span::styled(
                         " kenbun ",
-                        Style::default()
-                            .fg(Color::Cyan)
-                            .add_modifier(Modifier::BOLD),
+                        Style::default().fg(accent).add_modifier(Modifier::BOLD),
                     )),
                 )
                 .style(Style::default().fg(Color::White));
@@ -82,8 +86,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
                     .split(rows[1]);
 
-                render_cpu_gauges(frame, &state, cpu_gpu[0]);
-                render_gpu(frame, &state, cpu_gpu[1]);
+                render_cpu_gauges(frame, &state, cpu_gpu[0], temp_warn, temp_crit);
+                render_gpu(frame, &state, cpu_gpu[1], temp_warn, temp_crit);
 
                 // RAM
                 render_ram_gauge(frame, &state, rows[2]);
@@ -94,23 +98,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
                     .split(rows[3]);
 
-                render_sparkline(
-                    frame,
-                    "CPU History (60s)",
-                    &state.cpu_history,
-                    Color::Cyan,
-                    sparks[0],
-                );
-                render_sparkline(
-                    frame,
-                    "GPU History (60s)",
-                    &state.gpu_history,
-                    Color::Magenta,
-                    sparks[1],
-                );
+                render_sparkline(frame, "CPU History (60s)", &state.cpu_history, cpu_color_cfg, sparks[0]);
+                render_sparkline(frame, "GPU History (60s)", &state.gpu_history, gpu_color_cfg, sparks[1]);
 
                 // Network
-                render_network(frame, &state, rows[4]);
+                render_network(frame, &state, rows[4], net_rx_color, net_tx_color);
 
                 // Status bar
                 let status = Paragraph::new(Span::styled(
@@ -121,7 +113,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             })?;
         }
 
-        if event::poll(Duration::from_millis(500))? {
+        if event::poll(Duration::from_millis(cfg.refresh_ms.max(100)))? {
             if let Event::Key(key) = event::read()? {
                 if key.code == KeyCode::Char('q') {
                     break;
@@ -136,7 +128,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn render_cpu_gauges(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
+fn render_cpu_gauges(
+    frame: &mut ratatui::Frame,
+    state: &AppState,
+    area: Rect,
+    temp_warn: f32,
+    temp_crit: f32,
+) {
     let cpu_block = Block::bordered().title(Span::styled(
         match state.cpu_temp {
             Some(t) => format!(" CPU  {t:.0}°C "),
@@ -145,7 +143,7 @@ fn render_cpu_gauges(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
         Style::default().fg(
             state
                 .cpu_temp
-                .map(temp_color)
+                .map(|t| temp_color(t, temp_warn, temp_crit))
                 .unwrap_or(Color::White),
         ),
     ));
@@ -195,13 +193,22 @@ fn render_ram_gauge(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
 
     let gauge = Gauge::default()
         .block(Block::bordered().title(" RAM "))
-        .label(format!("{used_gb:.1} / {total_gb:.1} GB ({:.0}%)", ratio * 100.0))
+        .label(format!(
+            "{used_gb:.1} / {total_gb:.1} GB ({:.0}%)",
+            ratio * 100.0
+        ))
         .ratio(ratio)
         .gauge_style(Style::default().fg(color));
     frame.render_widget(gauge, area);
 }
 
-fn render_gpu(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
+fn render_gpu(
+    frame: &mut ratatui::Frame,
+    state: &AppState,
+    area: Rect,
+    temp_warn: f32,
+    temp_crit: f32,
+) {
     match &state.gpu {
         None => {
             let block = Block::bordered().title(" GPU ");
@@ -209,7 +216,7 @@ fn render_gpu(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
             frame.render_widget(text, area);
         }
         Some(gpu) => {
-            let gpu_temp_color = temp_color(gpu.temperature as f32);
+            let gpu_temp_color = temp_color(gpu.temperature as f32, temp_warn, temp_crit);
             let block = Block::bordered().title(Span::styled(
                 format!(" GPU  {}°C ", gpu.temperature),
                 Style::default().fg(gpu_temp_color),
@@ -234,7 +241,12 @@ fn render_gpu(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
                 Line::from(vec![
                     Span::styled("  VRAM:  ", Style::default().fg(Color::DarkGray)),
                     Span::styled(
-                        format!("{:.0} / {:.0} MB ({:.0}%)", vram_used_mb, vram_total_mb, vram_ratio * 100.0),
+                        format!(
+                            "{:.0} / {:.0} MB ({:.0}%)",
+                            vram_used_mb,
+                            vram_total_mb,
+                            vram_ratio * 100.0
+                        ),
                         Style::default().fg(Color::White),
                     ),
                 ]),
@@ -252,17 +264,23 @@ fn render_gpu(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
     }
 }
 
-fn render_network(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
+fn render_network(
+    frame: &mut ratatui::Frame,
+    state: &AppState,
+    area: Rect,
+    rx_color: Color,
+    tx_color: Color,
+) {
     let rx = format_bytes(state.net.rx_bytes_sec);
     let tx = format_bytes(state.net.tx_bytes_sec);
     let lines = vec![
         Line::from(vec![
             Span::styled("  RX: ", Style::default().fg(Color::DarkGray)),
-            Span::styled(format!("{rx}/s"), Style::default().fg(Color::Green)),
+            Span::styled(format!("{rx}/s"), Style::default().fg(rx_color)),
         ]),
         Line::from(vec![
             Span::styled("  TX: ", Style::default().fg(Color::DarkGray)),
-            Span::styled(format!("{tx}/s"), Style::default().fg(Color::Blue)),
+            Span::styled(format!("{tx}/s"), Style::default().fg(tx_color)),
         ]),
     ];
     let text = Paragraph::new(lines).block(Block::bordered().title(" Network "));
@@ -305,10 +323,10 @@ fn cpu_color(usage: f32) -> Color {
     }
 }
 
-fn temp_color(temp: f32) -> Color {
-    if temp > 80.0 {
+fn temp_color(temp: f32, warn: f32, critical: f32) -> Color {
+    if temp > critical {
         Color::Red
-    } else if temp > 60.0 {
+    } else if temp > warn {
         Color::Yellow
     } else {
         Color::Green

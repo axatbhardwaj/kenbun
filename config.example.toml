@@ -1,0 +1,21 @@
+# kenbun configuration
+# Copy to ~/.config/kenbun/config.toml
+
+# UI refresh rate in milliseconds (minimum 100)
+refresh_ms = 500
+
+[temp]
+# Temperature thresholds in °C
+warn = 60.0       # yellow above this
+critical = 80.0   # red above this
+
+[colors]
+# Available: black, red, green, yellow, blue, magenta, cyan, white,
+#            dark_gray, light_red, light_green, light_yellow,
+#            light_blue, light_magenta, light_cyan
+accent = "cyan"
+cpu = "cyan"
+gpu = "magenta"
+ram = "green"
+network_rx = "green"
+network_tx = "blue"
