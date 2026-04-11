@@ -1,5 +1,6 @@
 mod app;
 mod config;
+mod logger;
 
 use std::io::stdout;
 use std::sync::{Arc, Mutex};
@@ -41,6 +42,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             interval.tick().await;
             let snapshot = poller.poll();
             *poll_state.lock().unwrap() = snapshot;
+        }
+    });
+
+    // Metrics logging task (separate interval from polling)
+    let log_state = Arc::clone(&shared_state);
+    let log_interval = cfg.logging.interval_secs;
+    let log_cfg = cfg.logging;
+    tokio::spawn(async move {
+        let Some(mut metrics_logger) = logger::MetricsLogger::new(&log_cfg) else {
+            return;
+        };
+        let mut interval = tokio::time::interval(Duration::from_secs(log_interval));
+        loop {
+            interval.tick().await;
+            let state = log_state.lock().unwrap().clone();
+            metrics_logger.log(&state);
         }
     });
 

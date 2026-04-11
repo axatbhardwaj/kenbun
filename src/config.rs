@@ -9,7 +9,16 @@ pub struct Config {
     pub refresh_ms: u64,
     pub temp: TempThresholds,
     pub power: PowerLimits,
+    pub logging: LoggingConfig,
     pub colors: ColorScheme,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+pub struct LoggingConfig {
+    pub enabled: bool,
+    pub interval_secs: u64,
+    pub max_size_mb: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,7 +52,18 @@ impl Default for Config {
             refresh_ms: 500,
             temp: TempThresholds::default(),
             power: PowerLimits::default(),
+            logging: LoggingConfig::default(),
             colors: ColorScheme::default(),
+        }
+    }
+}
+
+impl Default for LoggingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval_secs: 5,
+            max_size_mb: 50,
         }
     }
 }

@@ -15,6 +15,13 @@ critical = 80.0   # red above this
 # cpu_tdp = 125.0   # reads from RAPL PL1 by default
 # gpu_tdp = 285.0   # reads from NVML power limit by default
 
+[logging]
+# Metrics black box — review after crashes
+enabled = true
+interval_secs = 5     # how often to write a snapshot
+max_size_mb = 50      # rotate log file after this size
+# Logs saved to: ~/.local/share/kenbun/metrics.csv
+
 [colors]
 # Available: black, red, green, yellow, blue, magenta, cyan, white,
 #            dark_gray, light_red, light_green, light_yellow,
