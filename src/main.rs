@@ -139,18 +139,22 @@ fn render_cpu_gauges(
     temp_warn: f32,
     temp_crit: f32,
 ) {
-    let cpu_block = Block::bordered().title(Span::styled(
-        match state.cpu_temp {
-            Some(t) => format!(" CPU  {t:.0}°C "),
-            None => " CPU ".to_string(),
-        },
-        Style::default().fg(
-            state
-                .cpu_temp
-                .map(|t| temp_color(t, temp_warn, temp_crit))
-                .unwrap_or(Color::White),
-        ),
-    ));
+    let avg_cpu = if state.cpu_usage.is_empty() {
+        0.0
+    } else {
+        state.cpu_usage.iter().sum::<f32>() / state.cpu_usage.len() as f32
+    };
+
+    let title_text = match state.cpu_temp {
+        Some(t) => format!(" CPU  {avg_cpu:.1}%  {t:.0}°C "),
+        None => format!(" CPU  {avg_cpu:.1}% "),
+    };
+    let title_color = state
+        .cpu_temp
+        .map(|t| temp_color(t, temp_warn, temp_crit))
+        .unwrap_or(Color::White);
+
+    let cpu_block = Block::bordered().title(Span::styled(title_text, Style::default().fg(title_color)));
     let inner = cpu_block.inner(area);
     frame.render_widget(cpu_block, area);
 
