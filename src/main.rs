@@ -164,6 +164,12 @@ fn render_cpu(
             Style::default().fg(temp_color(t, temp_warn, temp_crit)),
         ));
     }
+    if let Some(w) = state.cpu_power {
+        title_spans.push(Span::styled(
+            format!(" {w:.0}W "),
+            Style::default().fg(Color::DarkGray),
+        ));
+    }
 
     let block = Block::bordered().title(Line::from(title_spans));
     let inner = block.inner(area);

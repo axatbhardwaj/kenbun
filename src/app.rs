@@ -1,8 +1,12 @@
 use std::collections::VecDeque;
+use std::fs;
+use std::time::Instant;
 
 use nvml_wrapper::Nvml;
 use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 use sysinfo::{Components, Networks, ProcessesToUpdate, System};
+
+const RAPL_ENERGY_PATH: &str = "/sys/class/powercap/intel-rapl:0/energy_uj";
 
 const HISTORY_LEN: usize = 60;
 
@@ -33,6 +37,7 @@ pub struct ProcessInfo {
 pub struct AppState {
     pub cpu_usage: Vec<f32>,
     pub cpu_temp: Option<f32>,
+    pub cpu_power: Option<f32>,
     pub ram_used: u64,
     pub ram_total: u64,
     pub gpu: Option<GpuState>,
@@ -47,6 +52,7 @@ impl Default for AppState {
         Self {
             cpu_usage: Vec::new(),
             cpu_temp: None,
+            cpu_power: None,
             ram_used: 0,
             ram_total: 0,
             gpu: None,
@@ -65,6 +71,8 @@ pub struct Poller {
     nvml: Option<Nvml>,
     cpu_history: VecDeque<u64>,
     gpu_history: VecDeque<u64>,
+    prev_energy_uj: Option<u64>,
+    prev_energy_time: Instant,
 }
 
 impl Poller {
@@ -76,6 +84,7 @@ impl Poller {
         let components = Components::new_with_refreshed_list();
         let networks = Networks::new_with_refreshed_list();
         let nvml = Nvml::init().ok();
+        let prev_energy_uj = read_rapl_energy();
 
         Self {
             sys,
@@ -84,6 +93,8 @@ impl Poller {
             nvml,
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             gpu_history: VecDeque::with_capacity(HISTORY_LEN),
+            prev_energy_uj,
+            prev_energy_time: Instant::now(),
         }
     }
 
@@ -102,6 +113,19 @@ impl Poller {
             cpu_usage.iter().sum::<f32>() / cpu_usage.len() as f32
         };
         push_ring(&mut self.cpu_history, avg_cpu as u64);
+
+        // CPU power via RAPL
+        let cpu_power = read_rapl_energy().and_then(|energy_now| {
+            let prev = self.prev_energy_uj?;
+            let elapsed = self.prev_energy_time.elapsed().as_secs_f32();
+            self.prev_energy_uj = Some(energy_now);
+            self.prev_energy_time = Instant::now();
+            if elapsed > 0.0 && energy_now >= prev {
+                Some((energy_now - prev) as f32 / (elapsed * 1_000_000.0))
+            } else {
+                None
+            }
+        });
 
         // Find highest CPU temperature from components
         let cpu_temp = self
@@ -163,6 +187,7 @@ impl Poller {
         AppState {
             cpu_usage,
             cpu_temp,
+            cpu_power,
             ram_used: self.sys.used_memory(),
             ram_total: self.sys.total_memory(),
             gpu,
@@ -175,6 +200,14 @@ impl Poller {
             top_processes: procs,
         }
     }
+}
+
+fn read_rapl_energy() -> Option<u64> {
+    fs::read_to_string(RAPL_ENERGY_PATH)
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 fn push_ring(buf: &mut VecDeque<u64>, val: u64) {
