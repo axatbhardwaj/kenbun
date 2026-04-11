@@ -13,6 +13,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Style};
+use ratatui::text::Line;
 use ratatui::widgets::{Block, Gauge, Paragraph};
 
 use app::{AppState, Poller};
@@ -25,7 +26,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
     let shared_state = Arc::new(Mutex::new(AppState::default()));
 
-    // Spawn polling task
     let poll_state = Arc::clone(&shared_state);
     tokio::spawn(async move {
         let mut poller = Poller::new();
@@ -43,7 +43,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             terminal.draw(|frame| {
                 let outer = Layout::default()
                     .direction(Direction::Vertical)
-                    .constraints([Constraint::Length(3), Constraint::Min(0)])
+                    .constraints([
+                        Constraint::Length(3),
+                        Constraint::Min(0),
+                        Constraint::Length(3),
+                        Constraint::Length(6),
+                    ])
                     .split(frame.area());
 
                 let title = Paragraph::new(format!("kenbun v{}", env!("CARGO_PKG_VERSION")))
@@ -51,13 +56,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .style(Style::default().fg(Color::Cyan));
                 frame.render_widget(title, outer[0]);
 
-                let body = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([Constraint::Min(0), Constraint::Length(3)])
-                    .split(outer[1]);
-
-                render_cpu_gauges(frame, &state, body[0]);
-                render_ram_gauge(frame, &state, body[1]);
+                render_cpu_gauges(frame, &state, outer[1]);
+                render_ram_gauge(frame, &state, outer[2]);
+                render_gpu(frame, &state, outer[3]);
             })?;
         }
 
@@ -120,6 +121,32 @@ fn render_ram_gauge(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
         .ratio(ratio)
         .gauge_style(Style::default().fg(Color::Green));
     frame.render_widget(gauge, area);
+}
+
+fn render_gpu(frame: &mut ratatui::Frame, state: &AppState, area: Rect) {
+    let block = Block::bordered().title("GPU");
+
+    match &state.gpu {
+        None => {
+            let text = Paragraph::new("No NVIDIA GPU detected").block(block);
+            frame.render_widget(text, area);
+        }
+        Some(gpu) => {
+            let vram_used_mb = gpu.vram_used as f64 / 1_048_576.0;
+            let vram_total_mb = gpu.vram_total as f64 / 1_048_576.0;
+            let lines = vec![
+                Line::from(format!("Util: {}%", gpu.utilization)),
+                Line::from(format!(
+                    "VRAM: {:.0} / {:.0} MB",
+                    vram_used_mb, vram_total_mb
+                )),
+                Line::from(format!("Temp: {}°C", gpu.temperature)),
+                Line::from(format!("Power: {:.1} W", gpu.power_watts)),
+            ];
+            let text = Paragraph::new(lines).block(block);
+            frame.render_widget(text, area);
+        }
+    }
 }
 
 fn cpu_color(usage: f32) -> Color {

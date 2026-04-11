@@ -8,3 +8,4 @@ ratatui = "0.29"
 crossterm = "0.28"
 sysinfo = "0.38"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+nvml-wrapper = "0.12"
