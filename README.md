@@ -1,6 +1,6 @@
 # kenbun
 
-Terminal system resource monitor for Linux and macOS.
+Terminal system resource monitor for Linux.
 
 Designed to run on a second screen while gaming or doing heavy workloads. Shows CPU, RAM, GPU, and network metrics in real time.
 
@@ -13,7 +13,6 @@ Designed to run on a second screen while gaming or doing heavy workloads. Shows 
   - NVIDIA (via NVML)
   - AMD (via amdgpu sysfs)
   - Intel Arc (via i915 sysfs)
-  - Apple Silicon (via macmon)
 - Network rx/tx rates
 - 60-second sparkline history for CPU and GPU
 - Top 10 processes by CPU usage
@@ -25,35 +24,8 @@ Designed to run on a second screen while gaming or doing heavy workloads. Shows 
 
 ## Install
 
-### From crates.io
-
 ```sh
 cargo install kenbun
-```
-
-### From source
-
-```sh
-git clone https://github.com/axatbhardwaj/kenbun.git
-cd kenbun
-cargo build --release
-cp target/release/kenbun ~/.local/bin/
-```
-
-### Prebuilt binaries
-
-Download from [GitHub Releases](https://github.com/axatbhardwaj/kenbun/releases).
-
-### Arch Linux (AUR)
-
-```sh
-yay -S kenbun
-```
-
-### macOS (Homebrew)
-
-```sh
-brew install axatbhardwaj/tap/kenbun
 ```
 
 ## Usage
@@ -104,8 +76,7 @@ network_tx = "blue"
 
 ## Requirements
 
-- **Linux**: No special permissions needed. NVIDIA requires the NVIDIA driver (NVML).
-- **macOS**: Apple Silicon only. No sudo required.
+Linux only. No special permissions needed. NVIDIA requires the NVIDIA driver (NVML).
 
 ## License
 
