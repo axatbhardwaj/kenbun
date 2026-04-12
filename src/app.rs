@@ -162,6 +162,7 @@ impl Poller {
                 (rx + data.received(), tx + data.transmitted())
             });
 
+        let num_cpus = self.sys.cpus().len().max(1) as f32;
         let mut procs: Vec<ProcessInfo> = self
             .sys
             .processes()
@@ -170,7 +171,7 @@ impl Poller {
             .map(|p| ProcessInfo {
                 pid: p.pid().as_u32(),
                 name: p.name().to_string_lossy().into_owned(),
-                cpu_pct: p.cpu_usage(),
+                cpu_pct: p.cpu_usage() / num_cpus,
                 mem_bytes: p.memory(),
             })
             .collect();
