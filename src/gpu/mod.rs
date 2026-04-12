@@ -1,11 +1,6 @@
-#[cfg(target_os = "linux")]
 mod nvidia;
-#[cfg(target_os = "linux")]
 mod amd;
-#[cfg(target_os = "linux")]
 mod intel;
-#[cfg(target_os = "macos")]
-mod apple;
 
 /// GPU metrics snapshot
 #[derive(Clone, Debug, Default)]
@@ -27,23 +22,14 @@ pub trait GpuBackend: Send {
 
 /// Auto-detect available GPU and return the appropriate backend
 pub fn detect_gpu(gpu_tdp_override: Option<f32>) -> Option<Box<dyn GpuBackend>> {
-    #[cfg(target_os = "linux")]
-    {
-        if let Some(b) = nvidia::NvidiaBackend::new(gpu_tdp_override) {
-            return Some(Box::new(b));
-        }
-        if let Some(b) = amd::AmdBackend::new(gpu_tdp_override) {
-            return Some(Box::new(b));
-        }
-        if let Some(b) = intel::IntelBackend::new(gpu_tdp_override) {
-            return Some(Box::new(b));
-        }
+    if let Some(b) = nvidia::NvidiaBackend::new(gpu_tdp_override) {
+        return Some(Box::new(b));
     }
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(b) = apple::AppleBackend::new(gpu_tdp_override) {
-            return Some(Box::new(b));
-        }
+    if let Some(b) = amd::AmdBackend::new(gpu_tdp_override) {
+        return Some(Box::new(b));
+    }
+    if let Some(b) = intel::IntelBackend::new(gpu_tdp_override) {
+        return Some(Box::new(b));
     }
     None
 }

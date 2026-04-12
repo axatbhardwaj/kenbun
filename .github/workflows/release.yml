@@ -9,33 +9,19 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            artifact: kenbun-linux-x86_64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            artifact: kenbun-macos-aarch64
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - run: cargo build --target ${{ matrix.target }} --release
+      - run: cargo build --release
       - name: Package binary
-        env:
-          TARGET: ${{ matrix.target }}
-          ARTIFACT: ${{ matrix.artifact }}
         run: |
-          cp "target/${TARGET}/release/kenbun" "${ARTIFACT}"
-          chmod +x "${ARTIFACT}"
+          cp target/release/kenbun kenbun-linux-x86_64
+          chmod +x kenbun-linux-x86_64
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.artifact }}
+          name: kenbun-linux-x86_64
+          path: kenbun-linux-x86_64
 
   publish:
     needs: build
@@ -67,5 +53,4 @@ jobs:
             --repo "${REPO}" \
             --title "${TAG_NAME}" \
             --generate-notes \
-            artifacts/kenbun-linux-x86_64/kenbun-linux-x86_64 \
-            artifacts/kenbun-macos-aarch64/kenbun-macos-aarch64
+            artifacts/kenbun-linux-x86_64/kenbun-linux-x86_64

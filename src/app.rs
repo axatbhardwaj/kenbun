@@ -1,13 +1,12 @@
 use std::collections::VecDeque;
+use std::fs;
 use std::time::Instant;
 
 use sysinfo::{Components, Networks, ProcessesToUpdate, System};
 
 use crate::gpu::{self, GpuBackend, GpuState};
 
-#[cfg(target_os = "linux")]
 const RAPL_ENERGY_PATH: &str = "/sys/class/powercap/intel-rapl:0/energy_uj";
-#[cfg(target_os = "linux")]
 const RAPL_PL1_PATH: &str = "/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw";
 
 const HISTORY_LEN: usize = 60;
@@ -75,9 +74,7 @@ pub struct Poller {
     gpu_backend: Option<Box<dyn GpuBackend>>,
     cpu_history: VecDeque<u64>,
     gpu_history: VecDeque<u64>,
-    #[cfg(target_os = "linux")]
     prev_energy_uj: Option<u64>,
-    #[cfg(target_os = "linux")]
     prev_energy_time: Instant,
     power_limits: PowerLimits,
 }
@@ -92,22 +89,16 @@ impl Poller {
         let networks = Networks::new_with_refreshed_list();
         let gpu_backend = gpu::detect_gpu(gpu_tdp_override);
 
-        // Auto-detect CPU TDP from RAPL PL1 (Linux only, world-readable)
-        #[cfg(target_os = "linux")]
         let cpu_tdp = cpu_tdp_override.or_else(|| {
-            let uw: u64 = std::fs::read_to_string(RAPL_PL1_PATH)
+            let uw: u64 = fs::read_to_string(RAPL_PL1_PATH)
                 .ok()?
                 .trim()
                 .parse()
                 .ok()?;
             Some(uw as f32 / 1_000_000.0)
         });
-        #[cfg(not(target_os = "linux"))]
-        let cpu_tdp = cpu_tdp_override;
 
         let gpu_tdp = gpu_backend.as_ref().and_then(|b| b.tdp());
-
-        #[cfg(target_os = "linux")]
         let prev_energy_uj = read_rapl_energy();
 
         Self {
@@ -117,9 +108,7 @@ impl Poller {
             gpu_backend,
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             gpu_history: VecDeque::with_capacity(HISTORY_LEN),
-            #[cfg(target_os = "linux")]
             prev_energy_uj,
-            #[cfg(target_os = "linux")]
             prev_energy_time: Instant::now(),
             power_limits: PowerLimits { cpu_tdp, gpu_tdp },
         }
@@ -168,7 +157,7 @@ impl Poller {
             .networks
             .list()
             .iter()
-            .filter(|(name, _)| *name != "lo" && *name != "lo0")
+            .filter(|(name, _)| *name != "lo")
             .fold((0u64, 0u64), |(rx, tx), (_, data)| {
                 (rx + data.received(), tx + data.transmitted())
             });
@@ -210,7 +199,6 @@ impl Poller {
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn poll_cpu_power(&mut self) -> Option<f32> {
         let energy_now = read_rapl_energy()?;
         let prev = self.prev_energy_uj?;
@@ -223,16 +211,10 @@ impl Poller {
             None
         }
     }
-
-    #[cfg(not(target_os = "linux"))]
-    fn poll_cpu_power(&mut self) -> Option<f32> {
-        None
-    }
 }
 
-#[cfg(target_os = "linux")]
 fn read_rapl_energy() -> Option<u64> {
-    std::fs::read_to_string(RAPL_ENERGY_PATH)
+    fs::read_to_string(RAPL_ENERGY_PATH)
         .ok()?
         .trim()
         .parse()

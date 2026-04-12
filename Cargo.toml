@@ -2,7 +2,7 @@
 name = "kenbun"
 version = "2.0.0"
 edition = "2024"
-description = "Terminal system resource monitor for Linux and macOS"
+description = "Terminal system resource monitor for Linux"
 license = "MIT"
 repository = "https://github.com/axatbhardwaj/kenbun"
 homepage = "https://github.com/axatbhardwaj/kenbun"
@@ -22,6 +22,3 @@ dirs = "6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nvml-wrapper = "0.12"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-macmon = "0.7"
