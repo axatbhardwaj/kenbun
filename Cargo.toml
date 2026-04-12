@@ -1,7 +1,14 @@
 [package]
 name = "kenbun"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2024"
+description = "Terminal system resource monitor for Linux and macOS"
+license = "MIT"
+repository = "https://github.com/axatbhardwaj/kenbun"
+homepage = "https://github.com/axatbhardwaj/kenbun"
+readme = "README.md"
+keywords = ["tui", "monitor", "system", "gpu", "terminal"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 ratatui = "0.29"
