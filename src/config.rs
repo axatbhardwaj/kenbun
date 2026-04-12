@@ -34,6 +34,7 @@ pub struct PowerLimits {
 }
 
 #[derive(Debug, Deserialize, Clone)]
+#[allow(dead_code)]
 pub struct VendorPowerConfig {
     pub tdp: Option<f32>,
     pub temp_warn: Option<f32>,

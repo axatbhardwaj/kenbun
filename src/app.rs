@@ -40,7 +40,6 @@ pub struct AppState {
     pub ram_used: u64,
     pub ram_total: u64,
     pub gpu: Option<GpuState>,
-    pub gpu_name: Option<String>,
     pub net: NetState,
     pub cpu_history: VecDeque<u64>,
     pub gpu_history: VecDeque<u64>,
@@ -57,7 +56,6 @@ impl Default for AppState {
             ram_used: 0,
             ram_total: 0,
             gpu: None,
-            gpu_name: None,
             net: NetState::default(),
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             gpu_history: VecDeque::with_capacity(HISTORY_LEN),
@@ -161,7 +159,6 @@ impl Poller {
             .reduce(f32::max);
 
         let gpu = self.gpu_backend.as_mut().and_then(|b| b.poll());
-        let gpu_name = self.gpu_backend.as_ref().map(|b| b.name().to_string());
 
         if let Some(ref g) = gpu {
             push_ring(&mut self.gpu_history, g.utilization as u64);
@@ -202,7 +199,6 @@ impl Poller {
             ram_used: self.sys.used_memory(),
             ram_total: self.sys.total_memory(),
             gpu,
-            gpu_name,
             net: NetState {
                 rx_bytes_sec: rx,
                 tx_bytes_sec: tx,

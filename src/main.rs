@@ -260,8 +260,9 @@ fn render_gpu(
             frame.render_widget(text, area);
         }
         Some(gpu) => {
+            let gpu_label = if gpu.name.is_empty() { "GPU" } else { &gpu.name };
             let mut title_spans = vec![
-                Span::styled(" GPU ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+                Span::styled(format!(" {gpu_label} "), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
                 Span::styled(
                     format!(" {}% ", gpu.utilization),
                     Style::default().fg(usage_color(gpu.utilization as f32)),
