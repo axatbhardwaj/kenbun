@@ -26,7 +26,10 @@ Designed to run on a second screen while gaming or doing heavy workloads. Shows 
 
 ```sh
 cargo install kenbun
+sudo setcap cap_dac_read_search+ep ~/.cargo/bin/kenbun
 ```
+
+The `setcap` command grants kenbun permission to read CPU power sensors (Intel RAPL). Without it, everything works except CPU power draw will not be shown.
 
 ## Usage
 
@@ -76,7 +79,9 @@ network_tx = "blue"
 
 ## Requirements
 
-Linux only. No special permissions needed. NVIDIA requires the NVIDIA driver (NVML).
+- Linux only
+- NVIDIA GPU monitoring requires the NVIDIA driver (NVML)
+- CPU power draw requires `cap_dac_read_search` capability (set during install)
 
 ## License
 

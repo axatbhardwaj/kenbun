@@ -52,9 +52,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let cpu_name = sysinfo::System::cpu_arch();
     let gpu_info = poller.gpu_name().unwrap_or("none detected");
+    let rapl_ok = std::fs::read_to_string("/sys/class/powercap/intel-rapl:0/energy_uj").is_ok();
     eprintln!("kenbun v{}", env!("CARGO_PKG_VERSION"));
     eprintln!("  CPU: {cpu_name}");
     eprintln!("  GPU: {gpu_info}");
+    if !rapl_ok {
+        eprintln!("  CPU power: unavailable (run: sudo setcap cap_dac_read_search+ep $(which kenbun))");
+    }
 
     enable_raw_mode()?;
     stdout().execute(EnterAlternateScreen)?;
