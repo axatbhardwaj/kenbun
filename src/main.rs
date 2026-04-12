@@ -4,9 +4,11 @@ mod gpu;
 mod logger;
 
 use std::io::stdout;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use clap::Parser;
 use crossterm::ExecutableCommand;
 use crossterm::event::{self, Event, KeyCode};
 use crossterm::terminal::{
@@ -22,9 +24,37 @@ use ratatui::widgets::{Block, Gauge, Paragraph, Row, Sparkline, Table};
 use app::{AppState, Poller};
 use config::{Config, parse_color};
 
+#[derive(Parser)]
+#[command(name = "kenbun", version, about = "Terminal system resource monitor")]
+struct Cli {
+    /// Path to config file
+    #[arg(short, long, value_name = "PATH")]
+    config: Option<PathBuf>,
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cfg = Config::load();
+    let cli = Cli::parse();
+
+    let cfg = match Config::load_from(cli.config.as_deref()) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    // Detect hardware before entering TUI (prints to stderr so it shows briefly)
+    let poll_interval = cfg.refresh_ms.max(100);
+    let cpu_tdp_override = cfg.power.cpu_tdp;
+    let gpu_tdp_override = cfg.power.gpu_tdp;
+    let poller = Poller::new(cpu_tdp_override, gpu_tdp_override);
+
+    let cpu_name = sysinfo::System::cpu_arch();
+    let gpu_info = poller.gpu_name().unwrap_or("none detected");
+    eprintln!("kenbun v{}", env!("CARGO_PKG_VERSION"));
+    eprintln!("  CPU: {cpu_name}");
+    eprintln!("  GPU: {gpu_info}");
 
     enable_raw_mode()?;
     stdout().execute(EnterAlternateScreen)?;
@@ -33,11 +63,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shared_state = Arc::new(Mutex::new(AppState::default()));
 
     let poll_state = Arc::clone(&shared_state);
-    let poll_interval = cfg.refresh_ms.max(100);
-    let cpu_tdp_override = cfg.power.cpu_tdp;
-    let gpu_tdp_override = cfg.power.gpu_tdp;
     tokio::spawn(async move {
-        let mut poller = Poller::new(cpu_tdp_override, gpu_tdp_override);
+        let mut poller = poller;
         let mut interval = tokio::time::interval(Duration::from_millis(poll_interval));
         loop {
             interval.tick().await;

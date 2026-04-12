@@ -1,5 +1,6 @@
+use std::fmt;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -101,19 +102,35 @@ impl Default for ColorScheme {
     }
 }
 
+#[derive(Debug)]
+pub enum ConfigError {
+    Read(PathBuf, std::io::Error),
+    Parse(PathBuf, toml::de::Error),
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Read(path, e) => write!(f, "cannot read config at {}: {e}", path.display()),
+            Self::Parse(path, e) => write!(f, "invalid config at {}: {e}", path.display()),
+        }
+    }
+}
+
 impl Config {
-    pub fn load() -> Self {
-        let path = config_path();
+    pub fn load_from(path_override: Option<&Path>) -> Result<Self, ConfigError> {
+        let path = match path_override {
+            Some(p) => p.to_path_buf(),
+            None => config_path(),
+        };
         match fs::read_to_string(&path) {
-            Ok(contents) => match toml::from_str(&contents) {
-                Ok(config) => config,
-                Err(e) => {
-                    eprintln!("Warning: invalid config at {}: {e}", path.display());
-                    eprintln!("Using default configuration.");
-                    Config::default()
-                }
-            },
-            Err(_) => Config::default(),
+            Ok(contents) => toml::from_str(&contents)
+                .map_err(|e| ConfigError::Parse(path, e)),
+            Err(e) if path_override.is_some() => {
+                // User explicitly passed a config path — fail hard
+                Err(ConfigError::Read(path, e))
+            }
+            Err(_) => Ok(Config::default()),
         }
     }
 }
