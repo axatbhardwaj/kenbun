@@ -171,7 +171,7 @@ impl Poller {
             .networks
             .list()
             .iter()
-            .filter(|(name, _)| *name != "lo")
+            .filter(|(name, _)| *name != "lo" && *name != "lo0")
             .fold((0u64, 0u64), |(rx, tx), (_, data)| {
                 (rx + data.received(), tx + data.transmitted())
             });
