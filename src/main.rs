@@ -1,5 +1,6 @@
 mod app;
 mod config;
+mod gpu;
 mod logger;
 
 use std::io::stdout;
@@ -142,12 +143,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             })?;
         }
 
-        if event::poll(Duration::from_millis(cfg.refresh_ms.max(100)))? {
-            if let Event::Key(key) = event::read()? {
-                if key.code == KeyCode::Char('q') {
-                    break;
-                }
-            }
+        if event::poll(Duration::from_millis(cfg.refresh_ms.max(100)))?
+            && let Event::Key(key) = event::read()?
+            && key.code == KeyCode::Char('q')
+        {
+            break;
         }
     }
 
@@ -227,40 +227,49 @@ fn render_gpu(
             let block = Block::bordered().title(
                 Span::styled(" GPU ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
             );
-            let text = Paragraph::new("  No NVIDIA GPU detected")
+            let text = Paragraph::new("  No GPU detected")
                 .style(Style::default().fg(Color::DarkGray))
                 .block(block);
             frame.render_widget(text, area);
         }
         Some(gpu) => {
-            // Title: " GPU  23%  45°C  85.2W "
-            let title = Line::from(vec![
+            let mut title_spans = vec![
                 Span::styled(" GPU ", Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
                 Span::styled(
                     format!(" {}% ", gpu.utilization),
                     Style::default().fg(usage_color(gpu.utilization as f32)),
                 ),
-                Span::styled(
-                    format!(" {}°C ", gpu.temperature),
-                    Style::default().fg(temp_color(gpu.temperature as f32, temp_warn, temp_crit)),
-                ),
-                Span::styled(
-                    format!(" {:.0}W ", gpu.power_watts),
-                    Style::default().fg(tdp.map(|t| power_color(gpu.power_watts, t)).unwrap_or(Color::White)),
-                ),
-            ]);
+            ];
+            if let Some(temp) = gpu.temperature {
+                title_spans.push(Span::styled(
+                    format!(" {}°C ", temp),
+                    Style::default().fg(temp_color(temp as f32, temp_warn, temp_crit)),
+                ));
+            }
+            if let Some(watts) = gpu.power_watts {
+                let color = tdp.map(|t| power_color(watts, t)).unwrap_or(Color::White);
+                title_spans.push(Span::styled(
+                    format!(" {:.0}W ", watts),
+                    Style::default().fg(color),
+                ));
+            }
 
-            let block = Block::bordered().title(title);
+            let block = Block::bordered().title(Line::from(title_spans));
             let inner = block.inner(area);
             frame.render_widget(block, area);
 
-            // Gauge bars: Util + VRAM
+            // Utilization gauge (always present)
+            let has_vram = gpu.vram_used.is_some() && gpu.vram_total.is_some();
+            let constraints = if has_vram {
+                vec![Constraint::Length(1), Constraint::Length(1)]
+            } else {
+                vec![Constraint::Length(1)]
+            };
             let gauge_rows = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints([Constraint::Length(1), Constraint::Length(1)])
+                .constraints(constraints)
                 .split(inner);
 
-            // Utilization gauge
             let util_ratio = (gpu.utilization as f64 / 100.0).clamp(0.0, 1.0);
             let util_gauge = Gauge::default()
                 .label(format!("Util  {}%", gpu.utilization))
@@ -268,19 +277,21 @@ fn render_gpu(
                 .gauge_style(Style::default().fg(usage_color(gpu.utilization as f32)));
             frame.render_widget(util_gauge, gauge_rows[0]);
 
-            // VRAM gauge
-            let vram_used_mb = gpu.vram_used as f64 / 1_048_576.0;
-            let vram_total_mb = gpu.vram_total as f64 / 1_048_576.0;
-            let vram_ratio = if gpu.vram_total > 0 {
-                (gpu.vram_used as f64 / gpu.vram_total as f64).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let vram_gauge = Gauge::default()
-                .label(format!("VRAM  {:.0}/{:.0} MB", vram_used_mb, vram_total_mb))
-                .ratio(vram_ratio)
-                .gauge_style(Style::default().fg(usage_color((vram_ratio * 100.0) as f32)));
-            frame.render_widget(vram_gauge, gauge_rows[1]);
+            // VRAM gauge (only when available — not on Apple Silicon)
+            if let (Some(vram_used), Some(vram_total)) = (gpu.vram_used, gpu.vram_total) {
+                let vram_used_mb = vram_used as f64 / 1_048_576.0;
+                let vram_total_mb = vram_total as f64 / 1_048_576.0;
+                let vram_ratio = if vram_total > 0 {
+                    (vram_used as f64 / vram_total as f64).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let vram_gauge = Gauge::default()
+                    .label(format!("VRAM  {:.0}/{:.0} MB", vram_used_mb, vram_total_mb))
+                    .ratio(vram_ratio)
+                    .gauge_style(Style::default().fg(usage_color((vram_ratio * 100.0) as f32)));
+                frame.render_widget(vram_gauge, gauge_rows[1]);
+            }
         }
     }
 }

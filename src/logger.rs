@@ -62,10 +62,10 @@ impl MetricsLogger {
         let (gpu_util, gpu_temp, gpu_power, gpu_vram_used, gpu_vram_total) = match &state.gpu {
             Some(g) => (
                 format!("{}", g.utilization),
-                format!("{}", g.temperature),
-                format!("{:.1}", g.power_watts),
-                format!("{}", g.vram_used),
-                format!("{}", g.vram_total),
+                g.temperature.map(|t| format!("{t}")).unwrap_or_default(),
+                g.power_watts.map(|w| format!("{w:.1}")).unwrap_or_default(),
+                g.vram_used.map(|v| format!("{v}")).unwrap_or_default(),
+                g.vram_total.map(|v| format!("{v}")).unwrap_or_default(),
             ),
             None => (String::new(), String::new(), String::new(), String::new(), String::new()),
         };

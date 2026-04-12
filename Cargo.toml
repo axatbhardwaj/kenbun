@@ -8,7 +8,12 @@ ratatui = "0.29"
 crossterm = "0.28"
 sysinfo = "0.38"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
-nvml-wrapper = "0.12"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 dirs = "6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nvml-wrapper = "0.12"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+macmon = "0.7"

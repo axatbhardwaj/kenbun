@@ -21,11 +21,22 @@ pub struct LoggingConfig {
     pub max_size_mb: u64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PowerLimits {
     pub cpu_tdp: Option<f32>,
     pub gpu_tdp: Option<f32>,
+    pub nvidia: Option<VendorPowerConfig>,
+    pub amd: Option<VendorPowerConfig>,
+    pub intel: Option<VendorPowerConfig>,
+    pub apple: Option<VendorPowerConfig>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct VendorPowerConfig {
+    pub tdp: Option<f32>,
+    pub temp_warn: Option<f32>,
+    pub temp_critical: Option<f32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -64,15 +75,6 @@ impl Default for LoggingConfig {
             enabled: true,
             interval_secs: 5,
             max_size_mb: 50,
-        }
-    }
-}
-
-impl Default for PowerLimits {
-    fn default() -> Self {
-        Self {
-            cpu_tdp: None,
-            gpu_tdp: None,
         }
     }
 }

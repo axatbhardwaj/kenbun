@@ -1,24 +1,16 @@
 use std::collections::VecDeque;
-use std::fs;
 use std::time::Instant;
 
-use nvml_wrapper::Nvml;
-use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 use sysinfo::{Components, Networks, ProcessesToUpdate, System};
 
+use crate::gpu::{self, GpuBackend, GpuState};
+
+#[cfg(target_os = "linux")]
 const RAPL_ENERGY_PATH: &str = "/sys/class/powercap/intel-rapl:0/energy_uj";
+#[cfg(target_os = "linux")]
 const RAPL_PL1_PATH: &str = "/sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw";
 
 const HISTORY_LEN: usize = 60;
-
-#[derive(Clone, Default)]
-pub struct GpuState {
-    pub utilization: u32,
-    pub vram_used: u64,
-    pub vram_total: u64,
-    pub temperature: u32,
-    pub power_watts: f32,
-}
 
 #[derive(Clone, Default)]
 pub struct NetState {
@@ -34,7 +26,6 @@ pub struct ProcessInfo {
     pub mem_bytes: u64,
 }
 
-/// Auto-detected or user-overridden power limits
 #[derive(Clone)]
 pub struct PowerLimits {
     pub cpu_tdp: Option<f32>,
@@ -49,6 +40,7 @@ pub struct AppState {
     pub ram_used: u64,
     pub ram_total: u64,
     pub gpu: Option<GpuState>,
+    pub gpu_name: Option<String>,
     pub net: NetState,
     pub cpu_history: VecDeque<u64>,
     pub gpu_history: VecDeque<u64>,
@@ -65,6 +57,7 @@ impl Default for AppState {
             ram_used: 0,
             ram_total: 0,
             gpu: None,
+            gpu_name: None,
             net: NetState::default(),
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             gpu_history: VecDeque::with_capacity(HISTORY_LEN),
@@ -81,10 +74,12 @@ pub struct Poller {
     sys: System,
     components: Components,
     networks: Networks,
-    nvml: Option<Nvml>,
+    gpu_backend: Option<Box<dyn GpuBackend>>,
     cpu_history: VecDeque<u64>,
     gpu_history: VecDeque<u64>,
+    #[cfg(target_os = "linux")]
     prev_energy_uj: Option<u64>,
+    #[cfg(target_os = "linux")]
     prev_energy_time: Instant,
     power_limits: PowerLimits,
 }
@@ -97,33 +92,43 @@ impl Poller {
 
         let components = Components::new_with_refreshed_list();
         let networks = Networks::new_with_refreshed_list();
-        let nvml = Nvml::init().ok();
-        let prev_energy_uj = read_rapl_energy();
+        let gpu_backend = gpu::detect_gpu(gpu_tdp_override);
 
-        // Auto-detect CPU TDP from RAPL PL1 (world-readable)
+        // Auto-detect CPU TDP from RAPL PL1 (Linux only, world-readable)
+        #[cfg(target_os = "linux")]
         let cpu_tdp = cpu_tdp_override.or_else(|| {
-            let uw: u64 = fs::read_to_string(RAPL_PL1_PATH).ok()?.trim().parse().ok()?;
+            let uw: u64 = std::fs::read_to_string(RAPL_PL1_PATH)
+                .ok()?
+                .trim()
+                .parse()
+                .ok()?;
             Some(uw as f32 / 1_000_000.0)
         });
+        #[cfg(not(target_os = "linux"))]
+        let cpu_tdp = cpu_tdp_override;
 
-        // Auto-detect GPU TDP from NVML power management limit
-        let gpu_tdp = gpu_tdp_override.or_else(|| {
-            let device = nvml.as_ref()?.device_by_index(0).ok()?;
-            let limit_mw = device.power_management_limit().ok()?;
-            Some(limit_mw as f32 / 1000.0)
-        });
+        let gpu_tdp = gpu_backend.as_ref().and_then(|b| b.tdp());
+
+        #[cfg(target_os = "linux")]
+        let prev_energy_uj = read_rapl_energy();
 
         Self {
             sys,
             components,
             networks,
-            nvml,
+            gpu_backend,
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             gpu_history: VecDeque::with_capacity(HISTORY_LEN),
+            #[cfg(target_os = "linux")]
             prev_energy_uj,
+            #[cfg(target_os = "linux")]
             prev_energy_time: Instant::now(),
             power_limits: PowerLimits { cpu_tdp, gpu_tdp },
         }
+    }
+
+    pub fn gpu_name(&self) -> Option<&str> {
+        self.gpu_backend.as_ref().map(|b| b.name())
     }
 
     pub fn poll(&mut self) -> AppState {
@@ -142,18 +147,7 @@ impl Poller {
         };
         push_ring(&mut self.cpu_history, avg_cpu as u64);
 
-        // CPU power via RAPL (requires read access to energy_uj)
-        let cpu_power = read_rapl_energy().and_then(|energy_now| {
-            let prev = self.prev_energy_uj?;
-            let elapsed = self.prev_energy_time.elapsed().as_secs_f32();
-            self.prev_energy_uj = Some(energy_now);
-            self.prev_energy_time = Instant::now();
-            if elapsed > 0.0 && energy_now >= prev {
-                Some((energy_now - prev) as f32 / (elapsed * 1_000_000.0))
-            } else {
-                None
-            }
-        });
+        let cpu_power = self.poll_cpu_power();
 
         let cpu_temp = self
             .components
@@ -166,21 +160,8 @@ impl Poller {
             .filter_map(|c| c.temperature())
             .reduce(f32::max);
 
-        let gpu = self.nvml.as_ref().and_then(|nvml| {
-            let device = nvml.device_by_index(0).ok()?;
-            let util = device.utilization_rates().ok()?;
-            let mem = device.memory_info().ok()?;
-            let temp = device.temperature(TemperatureSensor::Gpu).ok()?;
-            let power_mw = device.power_usage().ok()?;
-
-            Some(GpuState {
-                utilization: util.gpu,
-                vram_used: mem.used,
-                vram_total: mem.total,
-                temperature: temp,
-                power_watts: power_mw as f32 / 1000.0,
-            })
-        });
+        let gpu = self.gpu_backend.as_mut().and_then(|b| b.poll());
+        let gpu_name = self.gpu_backend.as_ref().map(|b| b.name().to_string());
 
         if let Some(ref g) = gpu {
             push_ring(&mut self.gpu_history, g.utilization as u64);
@@ -221,6 +202,7 @@ impl Poller {
             ram_used: self.sys.used_memory(),
             ram_total: self.sys.total_memory(),
             gpu,
+            gpu_name,
             net: NetState {
                 rx_bytes_sec: rx,
                 tx_bytes_sec: tx,
@@ -231,10 +213,30 @@ impl Poller {
             power_limits: self.power_limits.clone(),
         }
     }
+
+    #[cfg(target_os = "linux")]
+    fn poll_cpu_power(&mut self) -> Option<f32> {
+        let energy_now = read_rapl_energy()?;
+        let prev = self.prev_energy_uj?;
+        let elapsed = self.prev_energy_time.elapsed().as_secs_f32();
+        self.prev_energy_uj = Some(energy_now);
+        self.prev_energy_time = Instant::now();
+        if elapsed > 0.0 && energy_now >= prev {
+            Some((energy_now - prev) as f32 / (elapsed * 1_000_000.0))
+        } else {
+            None
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn poll_cpu_power(&mut self) -> Option<f32> {
+        None
+    }
 }
 
+#[cfg(target_os = "linux")]
 fn read_rapl_energy() -> Option<u64> {
-    fs::read_to_string(RAPL_ENERGY_PATH)
+    std::fs::read_to_string(RAPL_ENERGY_PATH)
         .ok()?
         .trim()
         .parse()
